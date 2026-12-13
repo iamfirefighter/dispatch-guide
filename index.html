@@ -4056,7 +4056,7 @@
           if (hz.some(h => h.cls === 'danger' && h.distFromStart < tot - 300)) return null;   // 위험(빨강) 구간이 남는 경로는 제외 (목적지 앞 300m는 어느 경로나 같아서 뺌)
           await ensureOsmTiles(d.path);
           if (osmFarmLen(d.path, tot - 300) >= 150) return null;                            // 농로(임도 포함) / 비포장 위를 150m 넘게 지나는 경로는 제외 (목적지 앞 300m는 뺌)
-          const sc = detourScore(hz);
+          const sc = detourScore(hz, tot);
           return { w, d, hz, score: sc, grade: detourGrade(sc), extraMin: Math.round((Number(d.duration || 0) - o.duration) / 60), extraKm: Math.round((Number(d.distance || 0) - Number(o.distance || 0)) / 100) / 10 };
         } catch (er) { return null; }
       }))).filter(Boolean);
@@ -4071,7 +4071,8 @@
       const cand = pool.filter(c => c.tail.bad < 0.5);
       cand.forEach(c => { c.gray = c.tail.bad >= 0.1 || c.tail.unnamed >= 250; });
       window._detourDbg = res.map(c => ({ via: c.w.rn, bt: c.w.bt, score: Math.round(c.score), grade: c.grade, extraMin: c.extraMin, tail: c.tail && { noData: c.tail.unk, farm: c.tail.farm, road: c.tail.road, n: c.tail.n, unnamed: c.tail.unnamed } }));
-      console.log('우회 후보', Math.round(s0), detourGrade(s0), window._detourDbg);
+      window._detourS0 = { full: Math.round(s0Full * 10) / 10, trim: Math.round(s0 * 10) / 10 };   // 시험용: 원래 경로 점수(전체 / 목적지 앞 300m 제외)
+      console.log('우회 후보', Math.round(s0), detourGrade(s0), window._detourS0, window._detourDbg);
       let best = null, why = '';
       if (cand.length) {
         const ai = await detourAi(o, cand, s0);
