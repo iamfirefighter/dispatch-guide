@@ -3350,6 +3350,7 @@
       activeRouteDest = null;
       activeRouteData = null;
       try { clearDetour(); } catch (e) {}
+      try { if (window._altClear) window._altClear(); } catch (e) {}
       try { ['routeOptBar', 'routeChoiceBar', 'routeWarnBar', 'routeDetourBar'].forEach(id => { const ob = document.getElementById(id); if (ob) ob.remove(); }); (window._rcPolys || []).forEach(p => p.setMap(null)); window._rcPolys = []; } catch (e) {}
       activeRouteHazards = [];
       syncCautionBtn();
@@ -4215,9 +4216,10 @@
       clearDetour();
       const seq = detourSeq;
       const s0Full = detourScore(o.hazards);
-      if (!(s0Full >= 3) || !map) return;   // 위험도가 낮으면 우회를 찾지 않음 (찾을지 여부는 전체 점수로 판단)
+      if (!map) return;
+      const refOnly = !(s0Full >= 3);   // 위험도가 낮으면 우회는 찾지 않고, 티맵 경로만 받아서 카카오와 다르면 같이 보여 줌
       let s0 = detourScore(o.hazards, Number(o.distance || 0));   // 후보와 비교할 때는 목적지 앞 300m를 뺀 점수로 비교
-      const tmapOnly = !(s0 > 0);   // 끝 구간 말고는 위험이 없으면(목적지 앞 막다른 길처럼) 카카오 경유지 우회는 안 찾고, 티맵 경로만 전체 점수로 비교
+      const tmapOnly = refOnly || !(s0 > 0);   // 끝 구간 말고는 위험이 없으면(목적지 앞 막다른 길처럼) 카카오 경유지 우회는 안 찾고, 티맵 경로만 전체 점수로 비교
       if (tmapOnly) s0 = s0Full;
       const wps = detourWaypoints(o.dLat, o.dLng, o.path);
       // 낮은 통로가 경로에 있으면 그 통로 둘레(500 / 1000 / 1800m)에서도 경유지 후보를 찾음
@@ -4251,6 +4253,7 @@
         } catch (er) { return nope(w, '오류', String(er)); }
       }))).filter(Boolean);
       // 티맵 최단거리 경로도 후보로 넣음: 같은 걸러내기와 점수를 거치고, 카카오 경로와 300m 이상 다를 때만
+      let tref = null;   // 티맵 경로 (카카오와 300m 이상 다르고 목적지에 도착하는 경우)
       try {
         const tw = { rn: '티맵 경로', bt: 0, lat: o.dLat, lng: o.dLng, tmap: true };
         const pT = new URLSearchParams({ origin: `${o.oLng},${o.oLat}`, destination: `${o.dLng},${o.dLat}`, engine: 'tmap', so: '10' });
@@ -4273,16 +4276,21 @@
               await ensureOsmTiles(dT.path);
               await ensureTilesForPath(o.path);
               const f0T = osmFarmLen(o.path, Number(o.distance || 0) - 300), flT = osmFarmLen(dT.path, totT - 300);
+              const scT = detourScore(hzT, tmapOnly ? 0 : totT);
+              const cT = { w: tw, d: dT, hz: hzT, score: scT, grade: detourGrade(scT), extraMin: Math.round((Number(dT.duration || 0) - o.duration) / 60), extraKm: Math.round((totT - Number(o.distance || 0)) / 100) / 10 };
+              tref = cT;
               if (!NOFARM && flT - f0T >= 150) nope(tw, '농로 150m', { len: Math.round(flT), base: Math.round(f0T) });
-              else {
-                const scT = detourScore(hzT, tmapOnly ? 0 : totT);
-                res.push({ w: tw, d: dT, hz: hzT, score: scT, grade: detourGrade(scT), extraMin: Math.round((Number(dT.duration || 0) - o.duration) / 60), extraKm: Math.round((totT - Number(o.distance || 0)) / 100) / 10 });
-              }
+              else res.push(cT);
             }
           }
         }
       } catch (eT2) { console.warn('티맵 후보 오류', eT2); }
       if (seq !== detourSeq) return;
+      if (refOnly) {
+        window._detourS0 = { full: Math.round(s0Full * 10) / 10, trim: Math.round(s0 * 10) / 10 }; window._detourLate = [];
+        if (o.onRef) o.onRef(tref);
+        return;
+      }
       const better = res.filter(c => c.score <= s0 * 0.7).sort((a, b) => a.score - b.score || a.extraMin - b.extraMin);
       const lim = Math.max(2, Math.min(DETOUR_MAX_EXTRA_MIN, Math.round(o.duration / 60 * DETOUR_MAX_EXTRA_RATIO)));
       const valid = better.filter(c => c.extraMin <= lim);
@@ -4324,6 +4332,7 @@
       detourHtml = `<div class="sbox ${cls}" data-detour="1"><div>${line}</div><small>${sub}</small></div>`;
       if (sumPanel && sumPanel.classList.contains('show')) { sumPanel.insertAdjacentHTML('beforeend', detourHtml); clearTimeout(sumTimer); sumTimer = setTimeout(closeSummaryList, 10000); }   // 열려 있으면 10초 더 보여 줌
       if (o.onBest) o.onBest(best);
+      if (o.onRef) o.onRef(best ? null : tref);   // 추천 우회가 없을 때만, 카카오와 다른 티맵 경로를 같이 보여 줌
     }
     function sumBearing(h) {
       const p = activeRouteData && activeRouteData.path;
@@ -5238,6 +5247,33 @@
           }
         }
         let detourSw = false, detourDone = false, detourBest = null, detourOrig = null;
+        let altRef = null, altPoly = null, altChips = [];
+        if (window._altClear) { try { window._altClear(); } catch (e) {} }
+        const clearAlt = () => { if (altPoly) { altPoly.setMap(null); altPoly = null; } altChips.forEach(c => c.setMap(null)); altChips = []; };
+        window._altClear = clearAlt;
+        const altPt = (path, other) => { let b = null, bd = -1; const st = Math.max(1, Math.floor(path.length / 60)); for (let i = 0; i < path.length; i += st) { const dd = distToPath(path[i].lat, path[i].lng, other).d; if (dd > bd) { bd = dd; b = path[i]; } } return b; };
+        const altChip = (pt, html, color, onClick) => {
+          if (!pt) return;
+          const el = document.createElement('div');
+          el.style.cssText = 'padding:4px 8px;border-radius:10px;background:#fff;color:#0f172a;border:2px solid ' + color + ';font:600 12px/1.3 sans-serif;text-align:center;box-shadow:0 2px 6px rgba(0,0,0,.25);white-space:nowrap;' + (onClick ? 'cursor:pointer;' : '');
+          el.innerHTML = html;
+          if (onClick) { el.addEventListener('click', e => { e.stopPropagation(); onClick(); }); el.addEventListener('touchstart', e => e.stopPropagation(), { passive: true }); }
+          altChips.push(new kakao.maps.CustomOverlay({ map, position: new kakao.maps.LatLng(pt.lat, pt.lng), content: el, yAnchor: 0.5, zIndex: 20 }));
+        };
+        const altTxt = x => Math.max(1, Math.round(Number(x.d.duration || 0) / 60)) + '분 / ' + (Number(x.d.distance || 0) / 1000).toFixed(1) + 'km';
+        const drawAlt = () => {
+          clearAlt();
+          if (!altRef || !map) return;
+          const cur = altRef.cur, alt = altRef.alt;
+          altPoly = new kakao.maps.Polyline({ map, path: alt.d.path.map(q => new kakao.maps.LatLng(q.lat, q.lng)), strokeWeight: 5, strokeColor: '#f97316', strokeOpacity: 0.95, strokeStyle: 'shortdash', zIndex: 7 });
+          altChip(altPt(cur.d.path, alt.d.path), '<b>' + cur.name + ' / 안내 중</b><br>' + altTxt(cur), '#2563eb', null);
+          altChip(altPt(alt.d.path, cur.d.path), '<b>' + alt.name + '</b> / 누르면 변경<br>' + altTxt(alt), '#f97316', async () => {
+            const t = altRef.cur; altRef.cur = altRef.alt; altRef.alt = t;
+            data = altRef.cur.d; kakaoPath = data.path;
+            await present(false);
+            drawAlt();
+          });
+        };
         const present = async (first) => {
           await ensureTilesForPath(kakaoPath);
           activeRouteDest = destItem;
@@ -5259,7 +5295,6 @@
             setBanner(top.cls, top.title, sub, true);
             clearDetour();
             if (!isReroute && canShowSummary(destItem)) showSummaryList(hazards);
-            if (!isReroute && !destItem.hwLeg && !detourDone) { detourDone = true; findDetour({ onBest: b => { detourBest = b; drawDetourBar(); }, oLat: Number(originLat), oLng: Number(originLng), dLat: Number(destItem.y), dLng: Number(destItem.x), path: kakaoPath, duration: Number(data.duration || 0), distance: Number(data.distance || 0), hazards }); }
             onAlertTrigger(top.cls, top.title, `route_${top.rn}_${top.distFromStart}`);
           } else {
             setBanner(
@@ -5269,6 +5304,7 @@
               true
             );
           }
+          if (!isReroute && !destItem.hwLeg && !detourDone) { detourDone = true; findDetour({ onBest: b => { detourBest = b; drawDetourBar(); }, onRef: r => { altRef = r ? { cur: { name: '카카오', d: data }, alt: { name: '티맵', d: r.d } } : null; drawAlt(); }, oLat: Number(originLat), oLng: Number(originLng), dLat: Number(destItem.y), dLng: Number(destItem.x), path: kakaoPath, duration: Number(data.duration || 0), distance: Number(data.distance || 0), hazards }); }
         };
         const clearChoice = () => {
           (window._rcPolys || []).forEach(p => p.setMap(null));
