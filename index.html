@@ -50,6 +50,7 @@
     #centerPopup.danger { background: rgba(220, 38, 38, 0.94); }
     #centerPopup.warn { background: rgba(202, 138, 4, 0.94); }
     #centerPopup.caution { background: rgba(22, 163, 74, 0.92); }
+    #cautionBtn { position: fixed; left: 8px; top: calc(env(safe-area-inset-top, 0px) + 158px); z-index: 1050; display: none; width: 132px; box-sizing: border-box; padding: 8px 6px; border: 2px solid #fff; border-radius: 12px; background: #f59e0b; color: #412402; font: 700 14px/1.3 sans-serif; text-align: center; box-shadow: 0 2px 6px rgba(0,0,0,.3); cursor: pointer; }
     #sumPanel { position: fixed; left: 50%; top: 32vh; transform: translateX(-50%); z-index: 1200; width: 93vw; max-width: 520px; display: none; flex-direction: column; gap: 6px; }
     #sumPanel.show { display: flex; }
     #sumPanel .sbox { background: #0f172a; color: #fff; border-radius: 12px; box-shadow: 0 3px 12px rgba(0,0,0,.45); padding: 10px 12px; font: 700 17px/1.3 sans-serif; border-left: 6px solid #475569; border-right: 6px solid #475569; cursor: pointer; box-sizing: border-box; display: flex; align-items: center; gap: 11px; word-break: keep-all; }
@@ -581,6 +582,7 @@
   </div>
   <div id="centerPopup" role="alert" aria-live="assertive"></div>
   <div id="sumPanel"></div>
+  <button id="cautionBtn" type="button" aria-label="경로 주의사항 다시 보기">⚠️ 경로<br>주의사항</button>
   <div id="sumCard"></div>
   <div id="rpBox"></div>
   <div id="mapWrap"><div id="map" aria-label="출동 지원 지도"></div></div>
@@ -3313,6 +3315,7 @@
       try { clearDetour(); } catch (e) {}
       try { ['routeOptBar', 'routeChoiceBar', 'routeWarnBar', 'routeDetourBar'].forEach(id => { const ob = document.getElementById(id); if (ob) ob.remove(); }); (window._rcPolys || []).forEach(p => p.setMap(null)); window._rcPolys = []; } catch (e) {}
       activeRouteHazards = [];
+      syncCautionBtn();
     }
 
     async function ensureTilesForPath(path) {
@@ -3752,6 +3755,7 @@
 
     function renderRouteOnMap(path, hazards, fitBounds) {
       activeRouteHazards = hazards || [];
+      syncCautionBtn();
       if (routePolyline) {
         routePolyline.setMap(null);
         routePolyline = null;
@@ -3906,6 +3910,15 @@
       if (sumPanel) sumPanel.classList.remove('show');
       if (!sumCard || !sumCard.classList.contains('show')) setMarkerNums(false);
     }
+    // 경로 주의사항 다시 보기 버튼: 경로에 주의 구간이 있을 때만 보이고, 왼쪽 위의 다른 경로 버튼들은 그 아래로 내려감
+    const cautionBtn = document.getElementById('cautionBtn');
+    function syncCautionBtn() {
+      const on = !!(activeRouteHazards && activeRouteHazards.length);
+      const cb = document.getElementById('cautionBtn');
+      if (cb) cb.style.display = on ? 'block' : 'none';
+      document.documentElement.style.setProperty('--lt', on ? '224px' : '158px');
+    }
+    if (cautionBtn) cautionBtn.onclick = () => { if (activeRouteHazards && activeRouteHazards.length) showSummaryList(activeRouteHazards); };
     // ===== 우회 추천: 좁은 구간을 피하는 경로 후보를 만들고, 주의 구간 수를 다시 세어 검증 =====
     const DETOUR_WIDE_MIN = 8, DETOUR_WIDE_MAX = 20;   // 우회 경유지로 쓰는 도로 폭 범위(m)
     const DETOUR_MAX_EXTRA_MIN = 5, DETOUR_MAX_EXTRA_RATIO = 0.35;   // 추가 시간 한도(분 / 원래 시간 대비)
@@ -5056,7 +5069,7 @@
           const j = 1 - destItem.optIdx;
           const b = document.createElement('button');
           b.id = 'routeOptBar';
-          b.style.cssText = 'position:fixed;left:8px;max-width:62%;top:calc(env(safe-area-inset-top,0px) + 158px);z-index:1050;' + btnCss('#1d4ed8', false);
+          b.style.cssText = 'position:fixed;left:8px;max-width:62%;top:calc(env(safe-area-inset-top,0px) + var(--lt,158px));z-index:1050;' + btnCss('#1d4ed8', false);
           b.innerHTML = optLabel(destItem.opts[j]);
           b.onclick = async () => {
             const o2 = destItem.opts[j];
@@ -5072,7 +5085,7 @@
           if (!detourBest || (destItem.opts && destItem.opts.length > 1)) return;
           const b = document.createElement('button');
           b.id = 'routeDetourBar';
-          b.style.cssText = 'position:fixed;left:8px;max-width:62%;top:calc(env(safe-area-inset-top,0px) + 158px);z-index:1050;' + btnCss('#0ea5e9', false);
+          b.style.cssText = 'position:fixed;left:8px;width:132px;box-sizing:border-box;top:calc(env(safe-area-inset-top,0px) + var(--lt,158px));z-index:1050;' + btnCss('#0ea5e9', false);
           const ex = detourBest.extraMin;
           b.innerHTML = detourSw ? '<b>원래 경로</b><br>' + Math.max(1, Math.round(detourOrig.data.duration / 60)) + '분 / ' + (detourOrig.data.distance / 1000).toFixed(1) + 'km'
             : '<b>위험도 ' + detourBest.grade + ' 경로</b><br>' + (ex <= 0 ? '시간 비슷' : '+' + ex + '분') + ' / ' + (detourBest.extraKm >= 0 ? '+' : '') + detourBest.extraKm + 'km';
@@ -5109,7 +5122,7 @@
           const warn = document.createElement('div');
           warn.id = 'routeWarnBar';
           warn.textContent = HW_WARN;
-          warn.style.cssText = 'position:fixed;left:8px;right:60px;top:calc(env(safe-area-inset-top,0px) + 158px);z-index:1050;background:#fef08a;color:#713f12;border:2px solid #eab308;border-radius:10px;padding:5px 8px;font:700 13px/1.3 sans-serif;text-align:center;white-space:pre-line;box-shadow:0 2px 6px rgba(0,0,0,.3)';
+          warn.style.cssText = 'position:fixed;left:8px;right:60px;top:calc(env(safe-area-inset-top,0px) + var(--lt,158px));z-index:1050;background:#fef08a;color:#713f12;border:2px solid #eab308;border-radius:10px;padding:5px 8px;font:700 13px/1.3 sans-serif;text-align:center;white-space:pre-line;box-shadow:0 2px 6px rgba(0,0,0,.3)';
           document.body.appendChild(warn);
           bar.style.cssText = 'position:fixed;left:8px;right:60px;top:calc(env(safe-area-inset-top,0px) + 222px);z-index:1050;display:flex;gap:6px';
           destItem.opts.forEach((o, i) => {
