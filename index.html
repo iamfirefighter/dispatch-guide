@@ -3387,7 +3387,7 @@
     //  culvert.json: {f:[x,y,h,w,len,name,route], d:[[...]]}. h는 도로공사 파일 높이이고 현장 표지판은 이보다 0.2m 낮음
     const CULVERT_SIGN_OFFSET_M = 0.2;   // 표지판 높이 = 파일 높이 - 0.2m
     const CULVERT_ON_M = 50;             // 경로가 통로 좌표에서 이 안으로 지나면 통과로 봄 (통로 좌표가 실제 위치와 수십 m 어긋나 있음)
-    const CULVERT_TIGHT_M = 0.15;        // 표지판 높이와 차 전고 차이가 이보다 작으면 "빠듯함"
+    const CULVERT_TIGHT_M = 0.15;        // 표지판 높이와 차 전고 차이가 이보다 작으면 "통과 주의"
     let culvertData = null, culvertGrid = null, culvertLoading = null;
     function loadCulverts() {
       if (culvertData) return Promise.resolve();
@@ -3462,7 +3462,7 @@
       }
       return out.map(r => {
         const cls = r.margin < 0 ? 'danger' : 'warn';
-        const verdict = r.margin < 0 ? '못 지남' : '빠듯함';
+        const verdict = r.margin < 0 ? '통과 불가' : '통과 주의';
         return {
           kind: 'spot', culvert: true, cls,
           lat: r.pt.lat, lng: r.pt.lng,
