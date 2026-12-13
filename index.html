@@ -4242,6 +4242,38 @@
           return { w, d, hz, score: sc, grade: detourGrade(sc), extraMin: Math.round((Number(d.duration || 0) - o.duration) / 60), extraKm: Math.round((Number(d.distance || 0) - Number(o.distance || 0)) / 100) / 10 };
         } catch (er) { return nope(w, '오류', String(er)); }
       }))).filter(Boolean);
+      // 티맵 최단거리 경로도 후보로 넣음: 같은 걸러내기와 점수를 거치고, 카카오 경로와 300m 이상 다를 때만
+      try {
+        const tw = { rn: '티맵 경로', bt: 0, lat: o.dLat, lng: o.dLng, tmap: true };
+        const pT = new URLSearchParams({ origin: `${o.oLng},${o.oLat}`, destination: `${o.dLng},${o.dLat}`, engine: 'tmap', so: '10' });
+        const rT = await fetch(`${ROUTE_API_BASE}?${pT.toString()}`);
+        const dT = await rT.json();
+        if (!(rT.ok && dT && dT.ok !== false && Array.isArray(dT.path) && dT.path.length > 1)) nope(tw, '티맵 경로 못 받음');
+        else {
+          let diffM = 0;
+          for (let i = 1; i < dT.path.length; i++) if (distToPath(dT.path[i].lat, dT.path[i].lng, o.path).d > 30) diffM += dist(dT.path[i - 1].lat, dT.path[i - 1].lng, dT.path[i].lat, dT.path[i].lng);
+          const eT = dT.path[dT.path.length - 1];
+          const oeT = o.path && o.path.length ? o.path[o.path.length - 1] : null;
+          if (diffM < 300) nope(tw, '카카오와 비슷', Math.round(diffM));
+          else if (dist(eT.lat, eT.lng, o.dLat, o.dLng) > 80 && !(oeT && dist(eT.lat, eT.lng, oeT.lat, oeT.lng) <= 40)) nope(tw, '목적지 미도착', Math.round(dist(eT.lat, eT.lng, o.dLat, o.dLng)));
+          else {
+            await ensureTilesForPath(dT.path);
+            const hzT = analyzeRouteBottlenecks(dT.path);
+            if ((window._cornerDbg || []).some(c => c.turn >= 150)) nope(tw, '150도 급회전');
+            else {
+              const totT = Number(dT.distance || 0);
+              await ensureOsmTiles(dT.path);
+              await ensureTilesForPath(o.path);
+              const f0T = osmFarmLen(o.path, Number(o.distance || 0) - 300), flT = osmFarmLen(dT.path, totT - 300);
+              if (!NOFARM && flT - f0T >= 150) nope(tw, '농로 150m', { len: Math.round(flT), base: Math.round(f0T) });
+              else {
+                const scT = detourScore(hzT, totT);
+                res.push({ w: tw, d: dT, hz: hzT, score: scT, grade: detourGrade(scT), extraMin: Math.round((Number(dT.duration || 0) - o.duration) / 60), extraKm: Math.round((totT - Number(o.distance || 0)) / 100) / 10 });
+              }
+            }
+          }
+        }
+      } catch (eT2) { console.warn('티맵 후보 오류', eT2); }
       if (seq !== detourSeq) return;
       const better = res.filter(c => c.score <= s0 * 0.7).sort((a, b) => a.score - b.score || a.extraMin - b.extraMin);
       const lim = Math.max(2, Math.min(DETOUR_MAX_EXTRA_MIN, Math.round(o.duration / 60 * DETOUR_MAX_EXTRA_RATIO)));
@@ -4266,7 +4298,7 @@
       let line, sub, cls = 'detour';
       if (best) {
         const t = best.extraMin <= 0 ? '시간 비슷' : '추가 ' + best.extraMin + '분';
-        line = `위험도 ${best.grade} 경로 / ${t}`;
+        line = best.w && best.w.tmap ? `티맵 경로 / 위험도 ${best.grade} / ${t}` : `위험도 ${best.grade} 경로 / ${t}`;
         const left = best.hz.filter(h => h.cls === 'danger' || h.cls === 'warn').slice(0, 2).map(h => sumName(h) + ' ' + sumKind(h)).join(', ');
         sub = ['원래 위험도 ' + detourGrade(s0), left ? '남는 구간 / ' + left : '', why, '도로 자료 기준 참고'].filter(Boolean).join(' / ');
         const ll = best.d.path.map(q => new kakao.maps.LatLng(q.lat, q.lng));
@@ -4860,7 +4892,7 @@
               const dA = await rA.json();
               return (rA.ok && dA && dA.ok !== false && Array.isArray(dA.path) && dA.path.length > 1) ? { pri, d: dA } : null;
             };
-            const got = (await Promise.all(['TIME', 'DISTANCE', 'TMAP'].map(p => getAlt(p).catch(() => null)))).filter(Boolean)
+            const got = (await Promise.all(['TIME', 'DISTANCE'].map(p => getAlt(p).catch(() => null)))).filter(Boolean)
               .filter(a => Math.abs(Number(a.d.distance || 0) - Number(data.distance || 0)) > 100);
             const uniq = [];
             for (const a of got) if (!uniq.some(u => Math.abs(Number(u.d.distance || 0) - Number(a.d.distance || 0)) <= 100)) uniq.push(a);
