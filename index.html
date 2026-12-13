@@ -704,16 +704,17 @@
 
     // 차종 6버튼 (엑셀 '앱 선택 구분' 시트 기준) - 전폭·축간거리 (mm, 전폭은 사이드미러 제외)
     const VEHICLES = {
-      carf:   { name: '카프',      widthMm: 1820, wheelbaseMm: 2415 },
-      amb:    { name: '지휘·구급', widthMm: 2040, wheelbaseMm: 3670 },
-      small:  { name: '소형',      widthMm: 2200, wheelbaseMm: 3950 },
-      mid:    { name: '중형',      widthMm: 2500, wheelbaseMm: 4260 },
-      large:  { name: '대형',      widthMm: 2500, wheelbaseMm: 4925 },
-      ladder: { name: '고가·굴절', widthMm: 2500, wheelbaseMm: 5600 }
+      carf:   { name: '카프',      widthMm: 1820, wheelbaseMm: 2415, heightMm: 2200 },
+      amb:    { name: '지휘·구급', widthMm: 2040, wheelbaseMm: 3670, heightMm: 2800 },
+      small:  { name: '소형',      widthMm: 2200, wheelbaseMm: 3950, heightMm: 2200 },
+      mid:    { name: '중형',      widthMm: 2500, wheelbaseMm: 4260, heightMm: 3200 },
+      large:  { name: '대형',      widthMm: 2500, wheelbaseMm: 4925, heightMm: 3400 },
+      ladder: { name: '고가·굴절', widthMm: 2500, wheelbaseMm: 6000, heightMm: 3900 }
     };
     for (const k in VEHICLES) {
       VEHICLES[k].width = VEHICLES[k].widthMm / 1000;           // m
       VEHICLES[k].wheelbase = VEHICLES[k].wheelbaseMm / 1000;   // m
+      VEHICLES[k].height = VEHICLES[k].heightMm / 1000;         // m (전고, 낮은 통로 판정용)
     }
     const fmtMm = mm => (Math.round(mm / 10) / 100).toFixed(2);
     (function buildVehicleOptions() {
@@ -3316,6 +3317,7 @@
 
     async function ensureTilesForPath(path) {
       if (!tileIndex || !Array.isArray(path) || path.length === 0) return;
+      await loadCulverts();
       await getWideIndex();
       let minLat = 90, maxLat = -90, minLng = 180, maxLng = -180;
       for (const p of path) {
@@ -3380,6 +3382,97 @@
     function hwHazFilter(hz, dest) {
       if (!dest || !dest.hwLeg) return hz;
       return hz.filter(h => !(h.kind === 'spot' && dist(h.lat, h.lng, Number(dest.y), Number(dest.x)) <= 400));
+    }
+    // ===== 낮은 통로(고속도로 밑 암거) 높이 판정 =====
+    //  culvert.json: {f:[x,y,h,w,len,name,route], d:[[...]]}. h는 도로공사 파일 높이이고 현장 표지판은 이보다 0.2m 낮음
+    const CULVERT_SIGN_OFFSET_M = 0.2;   // 표지판 높이 = 파일 높이 - 0.2m
+    const CULVERT_ON_M = 25;             // 경로가 통로 좌표에서 이 안으로 지나면 통과로 봄
+    const CULVERT_TIGHT_M = 0.15;        // 표지판 높이와 차 전고 차이가 이보다 작으면 "빠듯함"
+    let culvertData = null, culvertGrid = null, culvertLoading = null;
+    function loadCulverts() {
+      if (culvertData) return Promise.resolve();
+      if (culvertLoading) return culvertLoading;
+      culvertLoading = fetch('./culvert.json').then(r => r.ok ? r.json() : null).then(j => {
+        if (!j || !Array.isArray(j.d)) return;
+        culvertData = j.d;
+        culvertGrid = new Map();
+        culvertData.forEach((c, i) => {
+          const key = Math.floor(c[0] / 0.01) + '_' + Math.floor(c[1] / 0.01);
+          if (!culvertGrid.has(key)) culvertGrid.set(key, []);
+          culvertGrid.get(key).push(i);
+        });
+      }).catch(() => {}).finally(() => { culvertLoading = null; });
+      return culvertLoading;
+    }
+    function culvertsNear(lat, lng, rM) {
+      if (!culvertGrid) return [];
+      const ix = Math.floor(lng / 0.01), iy = Math.floor(lat / 0.01), out = [];
+      const kx = 111320 * Math.cos(toRad(lat)), ky = 110540;
+      for (let a = ix - 1; a <= ix + 1; a++) for (let b = iy - 1; b <= iy + 1; b++) {
+        const arr = culvertGrid.get(a + '_' + b); if (!arr) continue;
+        for (const i of arr) {
+          const c = culvertData[i];
+          const d = Math.hypot((c[0] - lng) * kx, (c[1] - lat) * ky);
+          if (d <= rM) out.push({ i, d });
+        }
+      }
+      return out;
+    }
+    // 같은 고속도로 노선의 이웃 통로들로 고속도로 방향(0~180°)을 추정. 이웃이 없으면 null
+    function culvertHwAxis(i) {
+      const c = culvertData[i];
+      const near = culvertsNear(c[1], c[0], 1500).filter(o => o.i !== i && o.d >= 40 && culvertData[o.i][6] === c[6]).sort((p, q) => p.d - q.d).slice(0, 4);
+      if (!near.length) return null;
+      const kx = 111320 * Math.cos(toRad(c[1])), ky = 110540;
+      let sx = 0, sy = 0;
+      for (const o of near) {
+        const n = culvertData[o.i];
+        const ang = Math.atan2((n[0] - c[0]) * kx, (n[1] - c[1]) * ky);   // 북 기준 방위
+        sx += Math.cos(2 * ang); sy += Math.sin(2 * ang);
+      }
+      return ((Math.atan2(sy, sx) / 2) * 180 / Math.PI + 180) % 180;
+    }
+    function culvertHazards(points, v, vName) {
+      if (!culvertData || !v || !points.length) return [];
+      const hit = new Map();   // 통로 번호 -> 가장 가까운 경로 점
+      for (const pt of points) {
+        for (const o of culvertsNear(pt.lat, pt.lng, CULVERT_ON_M)) {
+          const cur = hit.get(o.i);
+          if (!cur || o.d < cur.d) hit.set(o.i, { d: o.d, pt });
+        }
+      }
+      const raw = [];
+      for (const [i, h] of hit) {
+        const c = culvertData[i];
+        // 경로가 고속도로 위를 달리는 중이면(고속도로 방향과 나란히 지남) 통로를 지나는 것이 아니므로 제외
+        const ax = culvertHwAxis(i);
+        if (ax !== null && Math.min(angDiff(h.pt.dir, ax), angDiff(h.pt.dir, ax + 180)) < 40) continue;
+        const sign = Math.round((c[2] - CULVERT_SIGN_OFFSET_M) * 10) / 10;
+        const margin = sign - v.height;
+        if (margin >= CULVERT_TIGHT_M) continue;
+        raw.push({ i, pt: h.pt, sign, margin, route: c[6] });
+      }
+      // 가까운 통로 여러 개(같은 자리)는 가장 낮은 것 하나만
+      raw.sort((a, b) => a.pt.cumDist - b.pt.cumDist);
+      const out = [];
+      for (const r of raw) {
+        const prev = out[out.length - 1];
+        if (prev && Math.abs(prev.pt.cumDist - r.pt.cumDist) <= 60) { if (r.sign < prev.sign) out[out.length - 1] = r; continue; }
+        out.push(r);
+      }
+      return out.map(r => {
+        const cls = r.margin < 0 ? 'danger' : 'warn';
+        const verdict = r.margin < 0 ? '못 지남' : '빠듯함';
+        return {
+          kind: 'spot', culvert: true, cls,
+          lat: r.pt.lat, lng: r.pt.lng,
+          distFromStart: Math.round(r.pt.cumDist),
+          rn: '낮은 통로', bt: 0,
+          title: `낮은 통로 / 높이 ${r.sign.toFixed(1)}m`,
+          sub: `${vName} 전고 ${fmtMm(v.heightMm)}m / ${verdict}`,
+          badge: `${fmtDist(r.pt.cumDist)} / 낮은 통로<br>높이 ${r.sign.toFixed(1)}m`
+        };
+      });
     }
     function analyzeRouteBottlenecks(path) {
       // 차종 미선택이면 가장 큰 차(고가·굴절) 기준으로 판정
@@ -3564,6 +3657,9 @@
           }
         } catch (e) { console.warn('경로 꺾임 판정 오류', e); }
       }
+
+      // 5) 낮은 통로(고속도로 밑 암거): 경로가 지나는 통로 중 차 전고보다 낮거나 빠듯한 곳
+      try { culvertHazards(interpolateRoutePoints(path, 5), v, vName).forEach(h => hazards.push(h)); } catch (e) { console.warn('낮은 통로 판정 오류', e); }
 
       // 같은 도로의 연속된 조각은 대표 1개로 통합 (더 위험한 쪽 내용으로 표시)
       const roads = hazards.filter(h => h.kind === 'road').sort((a, b) => a.distFromStart - b.distFromStart);
@@ -3856,10 +3952,10 @@
       return hit * 25;
     }
     // 목적지 둘레(350 / 700 / 1200m, 16방향)에서 넓은 도로 위 점을 골라 경유지 후보로 씀 (경로 선에서 80m 이상 떨어진 점만, 최대 8개)
-    function detourWaypoints(dLat, dLng, path) {
+    function detourWaypoints(dLat, dLng, path, rings) {
       const ky = 110540, kx = 111320 * Math.cos(toRad(dLat));
       const pool = [];
-      for (const R of [350, 700, 1200]) for (let b = 0; b < 360; b += 22.5) {   // 16방향
+      for (const R of (rings || [350, 700, 1200])) for (let b = 0; b < 360; b += 22.5) {   // 16방향
         const lat = dLat + R * Math.cos(toRad(b)) / ky, lng = dLng + R * Math.sin(toRad(b)) / kx;
         let best = null, bd = 250;
         for (const sg of nearbyWideSegs(lat, lng, 250)) {
@@ -3937,7 +4033,11 @@
       const s0 = detourScore(o.hazards);
       if (!(s0 >= 3) || !map) return;   // 위험도가 낮으면 우회를 찾지 않음
       const wps = detourWaypoints(o.dLat, o.dLng, o.path);
-      const res = (await Promise.all(wps.map(async w => {
+      // 낮은 통로가 경로에 있으면 그 통로 둘레(500 / 1000 / 1800m)에서도 경유지 후보를 찾음
+      o.hazards.filter(h => h.culvert && (h.cls === 'danger' || h.cls === 'warn')).slice(0, 2).forEach(h => {
+        detourWaypoints(h.lat, h.lng, o.path, [500, 1000, 1800]).forEach(w => { if (!wps.some(x => dist(x.lat, x.lng, w.lat, w.lng) < 120)) wps.push(w); });
+      });
+      const res =(await Promise.all(wps.map(async w => {
         try {
           const p = new URLSearchParams({ origin: `${o.oLng},${o.oLat}`, destination: `${o.dLng},${o.dLat}`, priority: 'TIME', waypoints: `${w.lng},${w.lat}` });
           const r = await fetch(`${ROUTE_API_BASE}?${p.toString()}`);
