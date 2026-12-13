@@ -3267,6 +3267,7 @@
     const ROUTE_API_BASE = 'https://still-waterfall-74f1.misty-mode-cd77.workers.dev/route';
     const END_M = (() => { const v = new URLSearchParams(location.search).get('endm'); const n = Number(v); return v !== null && v !== '' && isFinite(n) && n >= 0 && n <= 300 ? n : 300; })();   // 시험용: 주소 끝에 ?endm=150 을 붙이면 우회 점수에서 빼는 목적지 앞 구간이 150m로 줄어듦 (기본 300m)
     const GRAYOK = new URLSearchParams(location.search).get('grayok') === '1';   // 시험용: 주소 끝에 ?grayok=1 을 붙이면 이름만 없고 자료는 있는 끝 구간(이름 없는 길 250m 이상)은 회색 후보로 보지 않음
+    const WIDEOVER_M = new URLSearchParams(location.search).get('wideover') === '1' ? 150 : 30;   // 시험용: 주소 끝에 ?wideover=1 을 붙이면 큰길과 겹친 좁은 길 구간을 150m 미만까지 경고에서 제외 (기본 30m)
     const NOFARM = new URLSearchParams(location.search).get('nofarm') === '1';   // 시험용: 주소 끝에 ?nofarm=1 을 붙이면 우회 탐색의 농로 제외 관문을 건너뜀
     const ROUTE_PRIORITY = (() => { const v = new URLSearchParams(location.search).get('p'); return ['RECOMMEND', 'TIME', 'DISTANCE', 'MAIN_ROAD'].includes(v) ? v : 'RECOMMEND'; })();   // 시험용: 주소 뒤에 &p=MAIN_ROAD 처럼 붙이면 그 옵션으로 경로 요청
     const OSRM_BASE = 'https://still-waterfall-74f1.misty-mode-cd77.workers.dev/osrm';   // 고속도로 진입 램프용 OSRM (나중에 worker 주소로 교체 가능)
@@ -3805,7 +3806,7 @@
       // 큰 길 위를 달리는데 좁은 길과 겹친 구간이 30m 미만이면 (옆길 합류 등) 경고에서 제외
       for (let i = merged.length - 1; i >= 0; i--) {
         const h = merged[i];
-        if ((h.lastDist - h.distFromStart) >= 30) continue;
+        if ((h.lastDist - h.distFromStart) >= WIDEOVER_M) continue;
         const ky2 = 110540, kx2 = 111320 * Math.cos(toRad(h.lat));
         const onWide = nearbyWideSegs(h.lat, h.lng, ROUTE_ON_PATH_M + 4).some(w => segDist(w, h.lat, h.lng, kx2, ky2) <= ROUTE_ON_PATH_M);
         if (onWide) merged.splice(i, 1);
