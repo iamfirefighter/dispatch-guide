@@ -4135,12 +4135,15 @@
       const res =(await Promise.all(wps.map(async w => {
         try {
           const p = new URLSearchParams({ origin: `${o.oLng},${o.oLat}`, destination: `${o.dLng},${o.dLat}`, priority: 'TIME', waypoints: `${w.lng},${w.lat}` });
-          const r = await fetch(`${ROUTE_API_BASE}?${p.toString()}`);
-          const d = await r.json();
+          let r, d;
+          for (let t = 0; t < 2; t++) {   // 받기 실패하면 한 번 더 시도
+            try { r = await fetch(`${ROUTE_API_BASE}?${p.toString()}`); d = await r.json(); break; } catch (e2) { if (t) throw e2; }
+          }
           if (!r.ok || !d || d.ok === false || !Array.isArray(d.path) || d.path.length < 2) return nope(w, '경로 못 받음');
           if (distToPath(w.lat, w.lng, d.path).d > 80) return nope(w, '경유지 미통과', Math.round(distToPath(w.lat, w.lng, d.path).d));                       // 경유지를 실제로 지났는지
           const e = d.path[d.path.length - 1];
-          if (dist(e.lat, e.lng, o.dLat, o.dLng) > 80) return nope(w, '목적지 미도착', Math.round(dist(e.lat, e.lng, o.dLat, o.dLng)));                        // 목적지에 도착하는지
+          const oe = o.path && o.path.length ? o.path[o.path.length - 1] : null;   // 원래 경로가 끝난 지점 (카카오가 목적지를 못 찍으면 근처에서 끝남)
+          if (dist(e.lat, e.lng, o.dLat, o.dLng) > 80 && !(oe && dist(e.lat, e.lng, oe.lat, oe.lng) <= 40)) return nope(w, '목적지 미도착', Math.round(dist(e.lat, e.lng, o.dLat, o.dLng)));                        // 목적지에 도착하는지
           await ensureTilesForPath(d.path);
           const hz = analyzeRouteBottlenecks(d.path);
           if ((window._cornerDbg || []).some(c => c.turn >= 150)) return nope(w, '150도 급회전');           // 150° 이상 되돌아 꺾는 경로(샛길 왕복 등)는 우회 후보에서 제외
