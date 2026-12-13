@@ -4124,6 +4124,7 @@
       const s0Full = detourScore(o.hazards);
       if (!(s0Full >= 3) || !map) return;   // 위험도가 낮으면 우회를 찾지 않음 (찾을지 여부는 전체 점수로 판단)
       const s0 = detourScore(o.hazards, Number(o.distance || 0));   // 후보와 비교할 때는 목적지 앞 300m를 뺀 점수로 비교
+      if (!(s0 > 0)) return;   // 비교할 위험이 없으면(목적지 앞 막다른 길처럼 어느 경로로 가도 같은 위험뿐이면) 우회를 찾지 않음
       const wps = detourWaypoints(o.dLat, o.dLng, o.path);
       // 낮은 통로가 경로에 있으면 그 통로 둘레(500 / 1000 / 1800m)에서도 경유지 후보를 찾음
       o.hazards.filter(h => h.culvert && (h.cls === 'danger' || h.cls === 'warn')).slice(0, 2).forEach(h => {
