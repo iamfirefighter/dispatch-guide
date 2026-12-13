@@ -704,8 +704,8 @@
 
     // 차종 6버튼 (엑셀 '앱 선택 구분' 시트 기준) - 전폭·축간거리 (mm, 전폭은 사이드미러 제외)
     const VEHICLES = {
-      carf:   { name: '카프',      widthMm: 1820, wheelbaseMm: 2415, heightMm: 2200 },
-      amb:    { name: '지휘·구급', widthMm: 2040, wheelbaseMm: 3670, heightMm: 2800 },
+      carf:   { name: '카프',      widthMm: 1820, wheelbaseMm: 2415, heightMm: 2500 },
+      amb:    { name: '지휘·구급', widthMm: 2040, wheelbaseMm: 3670, heightMm: 2500 },
       small:  { name: '소형',      widthMm: 2200, wheelbaseMm: 3950, heightMm: 2200 },
       mid:    { name: '중형',      widthMm: 2500, wheelbaseMm: 4260, heightMm: 3200 },
       large:  { name: '대형',      widthMm: 2500, wheelbaseMm: 4925, heightMm: 3400 },
@@ -782,7 +782,7 @@
           const tx = document.createElement('span');
           tx.textContent = VEHICLES[k].name;
           const sm = document.createElement('small');
-          sm.textContent = '전폭 ' + fmtMm(VEHICLES[k].widthMm) + 'm / 축간거리 ' + fmtMm(VEHICLES[k].wheelbaseMm) + 'm';
+          sm.textContent = '전폭 ' + fmtMm(VEHICLES[k].widthMm) + 'm / 축간거리 ' + fmtMm(VEHICLES[k].wheelbaseMm) + 'm / 전고 ' + fmtMm(VEHICLES[k].heightMm) + 'm';
           tx.appendChild(sm);
           it.appendChild(tx);
           it.onclick = () => choose(k);
@@ -1074,7 +1074,7 @@
       } else {
         const v = VEHICLES[selectedVehicleKey];
         if (v) {
-          setBanner('ok', `${v.name} 선택됨 / 전폭 ${fmtMm(v.widthMm)}m`, `축간거리 ${fmtMm(v.wheelbaseMm)}m (급코너 통과 판정에 사용)`, true);
+          setBanner('ok', `${v.name} 선택됨 / 전폭 ${fmtMm(v.widthMm)}m`, `축간거리 ${fmtMm(v.wheelbaseMm)}m / 전고 ${fmtMm(v.heightMm)}m (급코너 / 낮은 통로 판정에 사용)`, true);
         } else {
           setBanner('', '차종 미선택 (도로 폭 기준 안내)', '차량을 선택하면 전폭 여유와 급코너 통과 여부를 함께 표시합니다', true);
         }
