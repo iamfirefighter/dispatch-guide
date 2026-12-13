@@ -3562,7 +3562,7 @@
         const ws = osmTiles.get(tileKey(p.lng, p.lat));
         if (!ws || !ws.length) continue;
         if (!onOsmFarm(p, ws) || hasRoadData(p)) continue;
-        if (hwNearAny(p.lat, p.lng, 40)) continue;   // 고속도로 선 40m 안은 옆 서비스도로 때문에 농로로 잡히는 일이 많아 제외
+        if (p.cumDist < pts[pts.length - 1].cumDist - 600 && hwNearAny(p.lat, p.lng, 40)) continue;   // 고속도로 선 40m 안은 옆 서비스도로 때문에 농로로 잡히는 일이 많아 제외 (목적지 앞 600m는 진입 전 확인이 필요해서 제외하지 않음)
         if (cur && p.cumDist - cur.end <= FARM_JOIN_M) { cur.end = p.cumDist; cur.n++; }
         else { cur = { end: p.cumDist, n: 1, pt: p }; runs.push(cur); }
       }
@@ -4756,7 +4756,7 @@
         const params = new URLSearchParams({
           origin: `${originLng},${originLat}`,
           destination: `${destItem.x},${destItem.y}`,
-          priority: (isReroute && destItem.altTime) ? 'TIME' : ROUTE_PRIORITY   // 시간우선으로 고른 경로는 재탐색도 시간우선
+          priority: (isReroute && destItem.altTime) ? (destItem.altPri || 'TIME') : ROUTE_PRIORITY   // 비교로 고른 경로는 재탐색도 같은 옵션
         });
         // 고속도로 진입 IC 경유 (재탐색 때는 이미 지났을 수 있어 경유지를 빼고 탐색)
         // 먼저 경유 없이 탐색해서 진입할 IC 톨게이트 150m 안을 지나면 그대로 쓰고, 아니면 경유를 넣어 다시 탐색
@@ -4847,23 +4847,36 @@
           }
         }
 
-        // 추천 경로 말고 시간우선 경로도 받아서, 좁은 곳 점수가 확실히 낮으면(10% 넘게) 그 경로로 안내 (추천 경로는 마을 안 좁은 길로 돌 때가 있음)
+        // 추천 경로 말고 시간우선 / 거리순 경로도 받아서, 좁은 곳 점수가 확실히 낮으면(10% 넘게) 가장 낮은 경로로 안내 (추천 경로는 마을 안 좁은 길로 돌 때가 있음)
         if (!isReroute && !destItem.hwLeg && !hasVia && !(Array.isArray(destItem.cands) && destItem.cands.length) && ROUTE_PRIORITY === 'RECOMMEND') {
           try {
-            const pT = new URLSearchParams({ origin: `${originLng},${originLat}`, destination: `${destItem.x},${destItem.y}`, priority: 'TIME' });
-            const rT = await fetch(`${ROUTE_API_BASE}?${pT.toString()}`);
-            const dT = await rT.json();
-            if (rT.ok && dT && dT.ok !== false && Array.isArray(dT.path) && dT.path.length > 1 && Math.abs(Number(dT.distance || 0) - Number(data.distance || 0)) > 100) {
+            const getAlt = async pri => {
+              const pA = new URLSearchParams({ origin: `${originLng},${originLat}`, destination: `${destItem.x},${destItem.y}`, priority: pri });
+              const rA = await fetch(`${ROUTE_API_BASE}?${pA.toString()}`);
+              const dA = await rA.json();
+              return (rA.ok && dA && dA.ok !== false && Array.isArray(dA.path) && dA.path.length > 1) ? { pri, d: dA } : null;
+            };
+            const got = (await Promise.all(['TIME', 'DISTANCE'].map(p => getAlt(p).catch(() => null)))).filter(Boolean)
+              .filter(a => Math.abs(Number(a.d.distance || 0) - Number(data.distance || 0)) > 100);
+            const uniq = [];
+            for (const a of got) if (!uniq.some(u => Math.abs(Number(u.d.distance || 0) - Number(a.d.distance || 0)) <= 100)) uniq.push(a);
+            if (uniq.length) {
               await ensureTilesForPath(data.path);
-              await ensureTilesForPath(dT.path);
+              for (const a of uniq) await ensureTilesForPath(a.d.path);
               const scoreOf = d => detourScore(analyzeRouteBottlenecks(d.path), Number(d.distance || 0));
-              const sRec = scoreOf(data), sTime = scoreOf(dT);
-              const extraSec = Number(dT.duration || 0) - Number(data.duration || 0);
-              const pick = sTime < sRec * 0.9 && extraSec <= Math.max(120, Number(data.duration || 0) * 0.2);
-              window._altPick = { rec: Math.round(sRec * 10) / 10, time: Math.round(sTime * 10) / 10, recKm: Math.round(Number(data.distance || 0) / 100) / 10, timeKm: Math.round(Number(dT.distance || 0) / 100) / 10, extraSec: Math.round(extraSec), pick };   // 시험용
-              if (pick) { data = dT; destItem.altTime = true; }
+              const sRec = scoreOf(data);
+              const f0 = osmFarmLen(data.path, Number(data.distance || 0) - 300);
+              let best = null;
+              for (const a of uniq) {
+                a.s = scoreOf(a.d);
+                a.extra = Number(a.d.duration || 0) - Number(data.duration || 0);
+                a.farm = Math.round(osmFarmLen(a.d.path, Number(a.d.distance || 0) - 300) - f0);   // 추천 경로보다 농로가 늘어난 길이
+                if ((NOFARM || a.farm < 150) && a.s < sRec * 0.9 && a.extra <= Math.max(120, Number(data.duration || 0) * 0.2) && (!best || a.s < best.s || (a.s === best.s && a.extra < best.extra))) best = a;
+              }
+              window._altPick = { rec: Math.round(sRec * 10) / 10, recKm: Math.round(Number(data.distance || 0) / 100) / 10, alts: uniq.map(a => ({ p: a.pri, s: Math.round(a.s * 10) / 10, km: Math.round(Number(a.d.distance || 0) / 100) / 10, extraSec: Math.round(a.extra), farm: a.farm })), pick: best ? best.pri : null };   // 시험용
+              if (best) { data = best.d; destItem.altTime = true; destItem.altPri = best.pri; }
             }
-          } catch (e) { console.warn('시간우선 경로 비교 오류', e); }
+          } catch (e) { console.warn('경로 비교 오류', e); }
         }
 
         // 고속도로 피하기 경로가 TG 램프 앞에서 끊기면, 끝에서 450m 앞부터 TG까지 카카오 경로를 다시 받아 램프를 이어 붙임 (이상하면 원래 경로 그대로)
@@ -5191,7 +5204,7 @@
           renderRouteOnMap(data.path, hazards, !isReroute);
           if (first && !isReroute) routeStartUi();
 
-          const altTxt = destItem.altTime ? ' / 시간우선 경로로 안내 / 좁은 곳이 더 적음' : '';
+          const altTxt = destItem.altTime ? ' / 좁은 곳이 더 적은 경로로 안내' : '';
           const dbgTxt = destItem.hwLeg ? ' / 고속도로' + (destItem.hwNote ? ' / ' + destItem.hwNote : '') + String(destItem.dbgAB || '').split(' / ').filter(t => t && !/OSRM|램프|직행|경유|거절|실패/.test(t)).map(t => ' / ' + t).join('') + '<span class="hwWarn">' + HW_WARN.replace('\n', '<br>') + '</span>' : '';
           const distKm = (Number(data.distance || 0) / 1000).toFixed(1);
           const mins = Math.max(1, Math.round(Number(data.duration || 0) / 60));
