@@ -4024,6 +4024,7 @@
     function osmFarmLen(path, uptoM) {
       const pts = interpolateRoutePoints(path, 25).filter(p => p.cumDist <= uptoM);
       let hit = 0;
+      window._farmHit = [];
       for (const p of pts) {
         const ky = 110540, kx = 111320 * Math.cos(toRad(p.lat));
         const key = tileKey(p.lng, p.lat), ws = osmTiles.get(key);
@@ -4042,7 +4043,7 @@
         if (on) {
           // 앱 도로 자료에 이름과 폭이 있는 도로가 같은 자리에 있으면 농로로 세지 않음 (OSM 분류 오류 보완)
           const named = nearbySegs(p.lat, p.lng, 30).some(sg => sg.rn && sg.rn !== '도로명 없음' && !isNaN(sg.bt) && segDist(sg, p.lat, p.lng, kx, ky) <= 12);
-          if (!named) hit++;
+          if (!named) { hit++; window._farmHit.push([+p.lat.toFixed(5), +p.lng.toFixed(5), Math.round(p.cumDist)]); }
         }
       }
       return hit * 25;
@@ -4191,7 +4192,7 @@
           if ((window._cornerDbg || []).some(c => c.turn >= 150)) return nope(w, '150도 급회전', (window._cornerDbg || []).filter(c => c.turn >= 150).map(c => ({ at: c.at, turn: c.turn, inRn: c.inRn, outRn: c.outRn })));           // 150° 이상 되돌아 꺾는 경로(샛길 왕복 등)는 우회 후보에서 제외
           const tot = Number(d.distance || 0);
           await ensureOsmTiles(d.path);
-          if (osmFarmLen(d.path, tot - 300) >= 150) return nope(w, '농로 150m', Math.round(osmFarmLen(d.path, tot - 300)));                            // 농로(임도 포함) / 비포장 위를 150m 넘게 지나는 경로는 제외 (목적지 앞 300m는 뺌)
+          { const fl = osmFarmLen(d.path, tot - 300); if (fl >= 150) return nope(w, '농로 150m', { len: Math.round(fl), pts: window._farmHit.filter((_, i) => i % 3 === 0) }); }                            // 농로(임도 포함) / 비포장 위를 150m 넘게 지나는 경로는 제외 (목적지 앞 300m는 뺌)
           const sc = detourScore(hz, tot);
           return { w, d, hz, score: sc, grade: detourGrade(sc), extraMin: Math.round((Number(d.duration || 0) - o.duration) / 60), extraKm: Math.round((Number(d.distance || 0) - Number(o.distance || 0)) / 100) / 10 };
         } catch (er) { return nope(w, '오류', String(er)); }
