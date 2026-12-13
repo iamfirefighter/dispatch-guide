@@ -3265,6 +3265,7 @@
 
     // ===== 출동경로 탐색 및 경로 위 협소·코너 판정 (기존 조건 로직 재사용) =====
     const ROUTE_API_BASE = 'https://still-waterfall-74f1.misty-mode-cd77.workers.dev/route';
+    const END_M = (() => { const v = new URLSearchParams(location.search).get('endm'); const n = Number(v); return v !== null && v !== '' && isFinite(n) && n >= 0 && n <= 300 ? n : 300; })();   // 시험용: 주소 끝에 ?endm=150 을 붙이면 우회 점수에서 빼는 목적지 앞 구간이 150m로 줄어듦 (기본 300m)
     const NOFARM = new URLSearchParams(location.search).get('nofarm') === '1';   // 시험용: 주소 끝에 ?nofarm=1 을 붙이면 우회 탐색의 농로 제외 관문을 건너뜀
     const ROUTE_PRIORITY = (() => { const v = new URLSearchParams(location.search).get('p'); return ['RECOMMEND', 'TIME', 'DISTANCE', 'MAIN_ROAD'].includes(v) ? v : 'RECOMMEND'; })();   // 시험용: 주소 뒤에 &p=MAIN_ROAD 처럼 붙이면 그 옵션으로 경로 요청
     const OSRM_BASE = 'https://still-waterfall-74f1.misty-mode-cd77.workers.dev/osrm';   // 고속도로 진입 램프용 OSRM (나중에 worker 주소로 교체 가능)
@@ -4022,7 +4023,7 @@
       let sc = 0;
       for (const h of hz) {
         if (h.farm) continue;   // 농로 확인 알림은 우회 점수에 넣지 않음
-        if (tot > 0 && h.distFromStart >= tot - 300) continue;
+        if (tot > 0 && h.distFromStart >= tot - END_M) continue;
         if (h.kind === 'road') sc += Math.max(30, (h.lastDist || h.distFromStart) - h.distFromStart + 30) / 100 * (h.cls === 'danger' ? 3 : h.cls === 'warn' ? 2 : 0.5);
         else sc += h.cls === 'danger' ? 3 : (h.cls === 'warn' ? 2 : 0);
       }
@@ -4169,7 +4170,7 @@
     // 원래 경로의 위험 구간이 모여 있는 곳 둘레(100 / 200m)에서, 폭과 상관없이 이름 있는 도로 조각을 경유지 후보로 찾음 (짧은 좁은 지름길용)
     function detourClusterWaypoints(o) {
       const tot = Number(o.distance || 0);
-      const hs = (o.hazards || []).filter(h => !h.farm && !h.culvert && (h.cls === 'danger' || h.cls === 'warn') && isFinite(h.lat) && isFinite(h.lng) && !(tot > 0 && h.distFromStart >= tot - 300))
+      const hs = (o.hazards || []).filter(h => !h.farm && !h.culvert && (h.cls === 'danger' || h.cls === 'warn') && isFinite(h.lat) && isFinite(h.lng) && !(tot > 0 && h.distFromStart >= tot - END_M))
         .sort((a, b) => a.distFromStart - b.distFromStart);
       const clusters = [];
       for (const h of hs) {
