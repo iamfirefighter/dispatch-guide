@@ -4039,7 +4039,11 @@
           }
           if (on) break;
         }
-        if (on) hit++;
+        if (on) {
+          // 앱 도로 자료에 이름과 폭이 있는 도로가 같은 자리에 있으면 농로로 세지 않음 (OSM 분류 오류 보완)
+          const named = nearbySegs(p.lat, p.lng, 30).some(sg => sg.rn && sg.rn !== '도로명 없음' && !isNaN(sg.bt) && segDist(sg, p.lat, p.lng, kx, ky) <= 12);
+          if (!named) hit++;
+        }
       }
       return hit * 25;
     }
