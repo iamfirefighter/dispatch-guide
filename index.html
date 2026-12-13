@@ -4210,14 +4210,16 @@
       const seq = detourSeq;
       const s0Full = detourScore(o.hazards);
       if (!(s0Full >= 3) || !map) return;   // 위험도가 낮으면 우회를 찾지 않음 (찾을지 여부는 전체 점수로 판단)
-      const s0 = detourScore(o.hazards, Number(o.distance || 0));   // 후보와 비교할 때는 목적지 앞 300m를 뺀 점수로 비교
-      if (!(s0 > 0)) return;   // 비교할 위험이 없으면(목적지 앞 막다른 길처럼 어느 경로로 가도 같은 위험뿐이면) 우회를 찾지 않음
+      let s0 = detourScore(o.hazards, Number(o.distance || 0));   // 후보와 비교할 때는 목적지 앞 300m를 뺀 점수로 비교
+      const tmapOnly = !(s0 > 0);   // 끝 구간 말고는 위험이 없으면(목적지 앞 막다른 길처럼) 카카오 경유지 우회는 안 찾고, 티맵 경로만 전체 점수로 비교
+      if (tmapOnly) s0 = s0Full;
       const wps = detourWaypoints(o.dLat, o.dLng, o.path);
       // 낮은 통로가 경로에 있으면 그 통로 둘레(500 / 1000 / 1800m)에서도 경유지 후보를 찾음
       o.hazards.filter(h => h.culvert && (h.cls === 'danger' || h.cls === 'warn')).slice(0, 2).forEach(h => {
         detourWaypoints(h.lat, h.lng, o.path, [500, 1000, 1800]).forEach(w => { if (!wps.some(x => dist(x.lat, x.lng, w.lat, w.lng) < 120)) wps.push(w); });
       });
       try { detourClusterWaypoints(o).forEach(w => { if (!wps.some(x => dist(x.lat, x.lng, w.lat, w.lng) < 60)) wps.push(w); }); } catch (e) { console.warn('우회 경유지 확장 오류', e); }   // 위험 구간 둘레의 좁은 도로 조각도 후보로
+      if (tmapOnly) wps.length = 0;
       window._detourWhy = []; window._detourWps = wps.length;   // 시험용: 경유지별 탈락 이유 기록
       const nope = (w, r, x) => { window._detourWhy.push({ via: w.rn || '', lat: +Number(w.lat).toFixed(5), lng: +Number(w.lng).toFixed(5), r, x }); return null; };
       const res =(await Promise.all(wps.map(async w => {
@@ -4267,7 +4269,7 @@
               const f0T = osmFarmLen(o.path, Number(o.distance || 0) - 300), flT = osmFarmLen(dT.path, totT - 300);
               if (!NOFARM && flT - f0T >= 150) nope(tw, '농로 150m', { len: Math.round(flT), base: Math.round(f0T) });
               else {
-                const scT = detourScore(hzT, totT);
+                const scT = detourScore(hzT, tmapOnly ? 0 : totT);
                 res.push({ w: tw, d: dT, hz: hzT, score: scT, grade: detourGrade(scT), extraMin: Math.round((Number(dT.duration || 0) - o.duration) / 60), extraKm: Math.round((totT - Number(o.distance || 0)) / 100) / 10 });
               }
             }
