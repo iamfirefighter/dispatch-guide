@@ -2703,6 +2703,32 @@
       if (!hwKmPromise) hwKmPromise = fetch('./highway_km.json').then(r => r.ok ? r.json() : null).then(d => { hwKmData = d; return d; }).catch(() => null);
       return hwKmPromise;
     }
+    // 이정 자료에 있는 모든 고속도로 중 한 곳이라도 maxM(m) 안이면 true (경로 위 구간 제외 판정용, 노선 목록과 상관없이 전국 노선 검사)
+    const _hwBox = {};
+    function hwNearAny(lat, lng, maxM) {
+      if (!hwKmData || !hwKmData.r) return false;
+      const ky = 110540, kx = 111320 * Math.cos(toRad(lat));
+      for (const key in hwKmData.r) {
+        const f = hwKmData.r[key];
+        if (!f || f.length < 6) continue;
+        let bx = _hwBox[key];
+        if (!bx) {
+          bx = [999, 999, -999, -999];
+          for (let i = 1; i + 1 < f.length; i += 3) { if (f[i] < bx[0]) bx[0] = f[i]; if (f[i] > bx[2]) bx[2] = f[i]; if (f[i + 1] < bx[1]) bx[1] = f[i + 1]; if (f[i + 1] > bx[3]) bx[3] = f[i + 1]; }
+          _hwBox[key] = bx;
+        }
+        const pad = 0.002 + maxM / 100000;
+        if (lat < bx[0] - pad || lat > bx[2] + pad || lng < bx[1] - pad || lng > bx[3] + pad) continue;
+        for (let i = 0; i + 5 < f.length; i += 3) {
+          if (Math.abs(f[i + 3] - f[i]) > 0.5) continue;
+          const ax = (f[i + 2] - lng) * kx, ay = (f[i + 1] - lat) * ky, cx = (f[i + 5] - lng) * kx, cy = (f[i + 4] - lat) * ky;
+          const dx = cx - ax, dy = cy - ay, l2 = dx * dx + dy * dy;
+          const t = l2 > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0;
+          if (Math.hypot(ax + t * dx, ay + t * dy) <= maxM) return true;
+        }
+      }
+      return false;
+    }
     // 좌표에 가장 가까운 이정 선분을 찾아 km와 진행(km 증가) 방향을 돌려줌
     function hwKmAt(hw, lat, lng) {
       const cfg = HW_KM_NAME[hw];
@@ -3500,7 +3526,7 @@
         if (p.cumDist - lastCum < 30 && i !== points.length - 1) continue;
         lastCum = p.cumDist;
         let on = false;
-        for (const hw in HW_KM_NAME) { const kk = hwKmAt(hw, p.lat, p.lng); if (kk && kk.dist <= HW_ON_DIST_M) { on = true; break; } }
+        on = hwNearAny(p.lat, p.lng, HW_ON_DIST_M);
         if (on) { if (runStart < 0) runStart = i; runEnd = i; } else flush();
       }
       flush();
@@ -3536,6 +3562,7 @@
         const ws = osmTiles.get(tileKey(p.lng, p.lat));
         if (!ws || !ws.length) continue;
         if (!onOsmFarm(p, ws) || hasRoadData(p)) continue;
+        if (hwNearAny(p.lat, p.lng, 40)) continue;   // 고속도로 선 40m 안은 옆 서비스도로 때문에 농로로 잡히는 일이 많아 제외
         if (cur && p.cumDist - cur.end <= FARM_JOIN_M) { cur.end = p.cumDist; cur.n++; }
         else { cur = { end: p.cumDist, n: 1, pt: p }; runs.push(cur); }
       }
