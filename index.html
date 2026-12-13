@@ -3886,9 +3886,11 @@
       if (sumPanel) sumPanel.querySelectorAll('.sbox.detour').forEach(e => e.remove());
     }
     // 위험 점수: 좁은 길은 길이 100m당 (차폭보다 좁음 3 / 경계 2 / 주의 0.5), 급코너와 막다른 길은 한 곳당 (위험 3 / 경계 2). 등급은 낮음 / 보통 / 높음
-    function detourScore(hz) {
+    //  tot(경로 전체 길이 m)를 주면 목적지 앞 300m 안의 위험은 점수에서 뺌 (어느 경로로 가도 같은 구간이라 비교에서 제외)
+    function detourScore(hz, tot) {
       let sc = 0;
       for (const h of hz) {
+        if (tot > 0 && h.distFromStart >= tot - 300) continue;
         if (h.kind === 'road') sc += Math.max(30, (h.lastDist || h.distFromStart) - h.distFromStart + 30) / 100 * (h.cls === 'danger' ? 3 : h.cls === 'warn' ? 2 : 0.5);
         else sc += h.cls === 'danger' ? 3 : (h.cls === 'warn' ? 2 : 0);
       }
@@ -4030,8 +4032,9 @@
     async function findDetour(o) {
       clearDetour();
       const seq = detourSeq;
-      const s0 = detourScore(o.hazards);
-      if (!(s0 >= 3) || !map) return;   // 위험도가 낮으면 우회를 찾지 않음
+      const s0Full = detourScore(o.hazards);
+      if (!(s0Full >= 3) || !map) return;   // 위험도가 낮으면 우회를 찾지 않음 (찾을지 여부는 전체 점수로 판단)
+      const s0 = detourScore(o.hazards, Number(o.distance || 0));   // 후보와 비교할 때는 목적지 앞 300m를 뺀 점수로 비교
       const wps = detourWaypoints(o.dLat, o.dLng, o.path);
       // 낮은 통로가 경로에 있으면 그 통로 둘레(500 / 1000 / 1800m)에서도 경유지 후보를 찾음
       o.hazards.filter(h => h.culvert && (h.cls === 'danger' || h.cls === 'warn')).slice(0, 2).forEach(h => {
