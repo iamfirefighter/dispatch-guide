@@ -68,6 +68,10 @@
     #sumPanel .sbox.danger b.n { background: #dc2626; }
     #sumPanel .sbox.warn b.n { background: #eab308; color: #0f172a; }
     #sumPanel .sbox.caution b.n { background: #16a34a; }
+    /* 주의사항 카드: 반투명 + 연한 색 (뒤의 지도와 경로가 비쳐 보이게) */
+    #sumPanel .sbox { background: rgba(255,255,255,.72); color: #0f172a; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
+    #sumPanel .sbox.stitle { background: rgba(255,255,255,.78); color: #0f172a; border-left-color: #334155; border-right-color: #334155; }
+    #sumPanel .sbox small, #sumPanel .sbox.stitle small { color: #334155; }
     #sumCard { position: fixed; left: 12px; right: 12px; bottom: calc(env(safe-area-inset-bottom, 0px) + 90px); z-index: 1250; display: none; max-width: 520px; margin: 0 auto; background: #0f172a; color: #fff; border-radius: 14px; padding: 13px 14px; box-shadow: 0 4px 18px rgba(0,0,0,.5); border-left: 8px solid #64748b; border-right: 8px solid #64748b; font: 700 18px/1.3 sans-serif; word-break: keep-all; }
     #sumCard.show { display: block; }
     #sumCard.danger { border-left-color: #dc2626; border-right-color: #dc2626; }
