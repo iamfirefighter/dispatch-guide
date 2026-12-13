@@ -4130,25 +4130,27 @@
       o.hazards.filter(h => h.culvert && (h.cls === 'danger' || h.cls === 'warn')).slice(0, 2).forEach(h => {
         detourWaypoints(h.lat, h.lng, o.path, [500, 1000, 1800]).forEach(w => { if (!wps.some(x => dist(x.lat, x.lng, w.lat, w.lng) < 120)) wps.push(w); });
       });
+      window._detourWhy = []; window._detourWps = wps.length;   // 시험용: 경유지별 탈락 이유 기록
+      const nope = (w, r, x) => { window._detourWhy.push({ via: w.rn || '', lat: +Number(w.lat).toFixed(5), lng: +Number(w.lng).toFixed(5), r, x }); return null; };
       const res =(await Promise.all(wps.map(async w => {
         try {
           const p = new URLSearchParams({ origin: `${o.oLng},${o.oLat}`, destination: `${o.dLng},${o.dLat}`, priority: 'TIME', waypoints: `${w.lng},${w.lat}` });
           const r = await fetch(`${ROUTE_API_BASE}?${p.toString()}`);
           const d = await r.json();
-          if (!r.ok || !d || d.ok === false || !Array.isArray(d.path) || d.path.length < 2) return null;
-          if (distToPath(w.lat, w.lng, d.path).d > 80) return null;                       // 경유지를 실제로 지났는지
+          if (!r.ok || !d || d.ok === false || !Array.isArray(d.path) || d.path.length < 2) return nope(w, '경로 못 받음');
+          if (distToPath(w.lat, w.lng, d.path).d > 80) return nope(w, '경유지 미통과', Math.round(distToPath(w.lat, w.lng, d.path).d));                       // 경유지를 실제로 지났는지
           const e = d.path[d.path.length - 1];
-          if (dist(e.lat, e.lng, o.dLat, o.dLng) > 80) return null;                        // 목적지에 도착하는지
+          if (dist(e.lat, e.lng, o.dLat, o.dLng) > 80) return nope(w, '목적지 미도착', Math.round(dist(e.lat, e.lng, o.dLat, o.dLng)));                        // 목적지에 도착하는지
           await ensureTilesForPath(d.path);
           const hz = analyzeRouteBottlenecks(d.path);
-          if ((window._cornerDbg || []).some(c => c.turn >= 150)) return null;           // 150° 이상 되돌아 꺾는 경로(샛길 왕복 등)는 우회 후보에서 제외
+          if ((window._cornerDbg || []).some(c => c.turn >= 150)) return nope(w, '150도 급회전');           // 150° 이상 되돌아 꺾는 경로(샛길 왕복 등)는 우회 후보에서 제외
           const tot = Number(d.distance || 0);
-          if (hz.some(h => h.cls === 'danger' && h.distFromStart < tot - 300)) return null;   // 위험(빨강) 구간이 남는 경로는 제외 (목적지 앞 300m는 어느 경로나 같아서 뺌)
+          if (hz.some(h => h.cls === 'danger' && h.distFromStart < tot - 300)) return nope(w, '빨강 남음', hz.filter(h => h.cls === 'danger' && h.distFromStart < tot - 300).map(h => sumName(h) + ' ' + Math.round(h.distFromStart)));   // 위험(빨강) 구간이 남는 경로는 제외 (목적지 앞 300m는 어느 경로나 같아서 뺌)
           await ensureOsmTiles(d.path);
-          if (osmFarmLen(d.path, tot - 300) >= 150) return null;                            // 농로(임도 포함) / 비포장 위를 150m 넘게 지나는 경로는 제외 (목적지 앞 300m는 뺌)
+          if (osmFarmLen(d.path, tot - 300) >= 150) return nope(w, '농로 150m', Math.round(osmFarmLen(d.path, tot - 300)));                            // 농로(임도 포함) / 비포장 위를 150m 넘게 지나는 경로는 제외 (목적지 앞 300m는 뺌)
           const sc = detourScore(hz, tot);
           return { w, d, hz, score: sc, grade: detourGrade(sc), extraMin: Math.round((Number(d.duration || 0) - o.duration) / 60), extraKm: Math.round((Number(d.distance || 0) - Number(o.distance || 0)) / 100) / 10 };
-        } catch (er) { return null; }
+        } catch (er) { return nope(w, '오류', String(er)); }
       }))).filter(Boolean);
       if (seq !== detourSeq) return;
       const better = res.filter(c => c.score <= s0 * 0.7).sort((a, b) => a.score - b.score || a.extraMin - b.extraMin);
