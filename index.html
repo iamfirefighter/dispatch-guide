@@ -4146,9 +4146,9 @@
           if (dist(e.lat, e.lng, o.dLat, o.dLng) > 80 && !(oe && dist(e.lat, e.lng, oe.lat, oe.lng) <= 40)) return nope(w, '목적지 미도착', Math.round(dist(e.lat, e.lng, o.dLat, o.dLng)));                        // 목적지에 도착하는지
           await ensureTilesForPath(d.path);
           const hz = analyzeRouteBottlenecks(d.path);
-          if ((window._cornerDbg || []).some(c => c.turn >= 150)) return nope(w, '150도 급회전');           // 150° 이상 되돌아 꺾는 경로(샛길 왕복 등)는 우회 후보에서 제외
+          if ((window._cornerDbg || []).some(c => c.turn >= 150)) return nope(w, '150도 급회전', (window._cornerDbg || []).filter(c => c.turn >= 150).map(c => ({ at: c.at, turn: c.turn, inRn: c.inRn, outRn: c.outRn })));           // 150° 이상 되돌아 꺾는 경로(샛길 왕복 등)는 우회 후보에서 제외
           const tot = Number(d.distance || 0);
-          if (hz.some(h => h.cls === 'danger' && h.distFromStart < tot - 300)) return nope(w, '빨강 남음', hz.filter(h => h.cls === 'danger' && h.distFromStart < tot - 300).map(h => sumName(h) + ' ' + Math.round(h.distFromStart)));   // 위험(빨강) 구간이 남는 경로는 제외 (목적지 앞 300m는 어느 경로나 같아서 뺌)
+          if (hz.some(h => h.cls === 'danger' && h.distFromStart < tot - 300)) return nope(w, '빨강 남음', hz.filter(h => h.cls === 'danger' && h.distFromStart < tot - 300).map(h => ({ n: sumName(h), t: h.title, at: Math.round(h.distFromStart), bt: h.bt, lat: +Number(h.lat).toFixed(5), lng: +Number(h.lng).toFixed(5) })));   // 위험(빨강) 구간이 남는 경로는 제외 (목적지 앞 300m는 어느 경로나 같아서 뺌)
           await ensureOsmTiles(d.path);
           if (osmFarmLen(d.path, tot - 300) >= 150) return nope(w, '농로 150m', Math.round(osmFarmLen(d.path, tot - 300)));                            // 농로(임도 포함) / 비포장 위를 150m 넘게 지나는 경로는 제외 (목적지 앞 300m는 뺌)
           const sc = detourScore(hz, tot);
