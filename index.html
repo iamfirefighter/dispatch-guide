@@ -4759,7 +4759,7 @@
         const params = new URLSearchParams({
           origin: `${originLng},${originLat}`,
           destination: `${destItem.x},${destItem.y}`,
-          priority: (isReroute && destItem.altTime) ? (destItem.altPri || 'TIME') : ROUTE_PRIORITY   // 비교로 고른 경로는 재탐색도 같은 옵션
+          priority: (isReroute && destItem.altTime && destItem.altPri !== 'TMAP') ? (destItem.altPri || 'TIME') : ROUTE_PRIORITY   // 비교로 고른 경로는 재탐색도 같은 옵션
         });
         // 고속도로 진입 IC 경유 (재탐색 때는 이미 지났을 수 있어 경유지를 빼고 탐색)
         // 먼저 경유 없이 탐색해서 진입할 IC 톨게이트 150m 안을 지나면 그대로 쓰고, 아니면 경유를 넣어 다시 탐색
@@ -4854,12 +4854,13 @@
         if (!isReroute && !destItem.hwLeg && !hasVia && !(Array.isArray(destItem.cands) && destItem.cands.length) && ROUTE_PRIORITY === 'RECOMMEND') {
           try {
             const getAlt = async pri => {
-              const pA = new URLSearchParams({ origin: `${originLng},${originLat}`, destination: `${destItem.x},${destItem.y}`, priority: pri });
+              const pA = new URLSearchParams({ origin: `${originLng},${originLat}`, destination: `${destItem.x},${destItem.y}` });
+              if (pri === 'TMAP') pA.set('engine', 'tmap'); else pA.set('priority', pri);   // 티맵은 워커가 따로 받아 카카오와 같은 모양으로 돌려줌
               const rA = await fetch(`${ROUTE_API_BASE}?${pA.toString()}`);
               const dA = await rA.json();
               return (rA.ok && dA && dA.ok !== false && Array.isArray(dA.path) && dA.path.length > 1) ? { pri, d: dA } : null;
             };
-            const got = (await Promise.all(['TIME', 'DISTANCE'].map(p => getAlt(p).catch(() => null)))).filter(Boolean)
+            const got = (await Promise.all(['TIME', 'DISTANCE', 'TMAP'].map(p => getAlt(p).catch(() => null)))).filter(Boolean)
               .filter(a => Math.abs(Number(a.d.distance || 0) - Number(data.distance || 0)) > 100);
             const uniq = [];
             for (const a of got) if (!uniq.some(u => Math.abs(Number(u.d.distance || 0) - Number(a.d.distance || 0)) <= 100)) uniq.push(a);
