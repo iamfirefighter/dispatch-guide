@@ -4119,6 +4119,42 @@
         return { pick, reason: String(j.reason || '').slice(0, 40) };
       } catch (e) { return null; } finally { clearTimeout(tm); }
     }
+    // 원래 경로의 위험 구간이 모여 있는 곳 둘레(100 / 200m)에서, 폭과 상관없이 이름 있는 도로 조각을 경유지 후보로 찾음 (짧은 좁은 지름길용)
+    function detourClusterWaypoints(o) {
+      const tot = Number(o.distance || 0);
+      const hs = (o.hazards || []).filter(h => !h.farm && !h.culvert && (h.cls === 'danger' || h.cls === 'warn') && isFinite(h.lat) && isFinite(h.lng) && !(tot > 0 && h.distFromStart >= tot - 300))
+        .sort((a, b) => a.distFromStart - b.distFromStart);
+      const clusters = [];
+      for (const h of hs) {
+        const c = clusters[clusters.length - 1];
+        if (c && h.distFromStart - c.last <= 400) { c.items.push(h); c.last = h.distFromStart; }
+        else clusters.push({ items: [h], last: h.distFromStart });
+      }
+      clusters.sort((a, b) => b.items.length - a.items.length);
+      const out = [];
+      for (const c of clusters.slice(0, 2)) {
+        const cLat = c.items.reduce((s, h) => s + h.lat, 0) / c.items.length, cLng = c.items.reduce((s, h) => s + h.lng, 0) / c.items.length;
+        const ky = 110540, kx = 111320 * Math.cos(toRad(cLat));
+        for (const R of [100, 200]) for (let b = 0; b < 360; b += 45) {
+          const lat = cLat + R * Math.cos(toRad(b)) / ky, lng = cLng + R * Math.sin(toRad(b)) / kx;
+          let best = null, bd = 150;
+          for (const sg of nearbySegs(lat, lng, 150).concat(nearbyWideSegs(lat, lng, 150))) {
+            if (!sg.rn || sg.rn === '도로명 없음' || /자전거|산책/.test(sg.rn)) continue;
+            if (Math.hypot((sg.x2 - sg.x1) * kx, (sg.y2 - sg.y1) * ky) < 30) continue;
+            const mx = (sg.x1 + sg.x2) / 2, my = (sg.y1 + sg.y2) / 2;
+            const d = Math.hypot((mx - lng) * kx, (my - lat) * ky);
+            if (d < bd) { bd = d; best = { lat: my, lng: mx, rn: sg.rn, bt: sg.bt }; }
+          }
+          if (!best) continue;
+          const dp = distToPath(best.lat, best.lng, o.path).d;
+          if (dp <= 25 || dp > 400) continue;
+          if (out.some(x => dist(x.lat, x.lng, best.lat, best.lng) < 60)) continue;
+          out.push(best);
+          if (out.length >= 4) return out;
+        }
+      }
+      return out;
+    }
     async function findDetour(o) {
       clearDetour();
       const seq = detourSeq;
@@ -4131,6 +4167,7 @@
       o.hazards.filter(h => h.culvert && (h.cls === 'danger' || h.cls === 'warn')).slice(0, 2).forEach(h => {
         detourWaypoints(h.lat, h.lng, o.path, [500, 1000, 1800]).forEach(w => { if (!wps.some(x => dist(x.lat, x.lng, w.lat, w.lng) < 120)) wps.push(w); });
       });
+      try { detourClusterWaypoints(o).forEach(w => { if (!wps.some(x => dist(x.lat, x.lng, w.lat, w.lng) < 60)) wps.push(w); }); } catch (e) { console.warn('우회 경유지 확장 오류', e); }   // 위험 구간 둘레의 좁은 도로 조각도 후보로
       window._detourWhy = []; window._detourWps = wps.length;   // 시험용: 경유지별 탈락 이유 기록
       const nope = (w, r, x) => { window._detourWhy.push({ via: w.rn || '', lat: +Number(w.lat).toFixed(5), lng: +Number(w.lng).toFixed(5), r, x }); return null; };
       const res =(await Promise.all(wps.map(async w => {
