@@ -3386,7 +3386,7 @@
     // ===== 낮은 통로(고속도로 밑 암거) 높이 판정 =====
     //  culvert.json: {f:[x,y,h,w,len,name,route], d:[[...]]}. h는 도로공사 파일 높이이고 현장 표지판은 이보다 0.2m 낮음
     const CULVERT_SIGN_OFFSET_M = 0.2;   // 표지판 높이 = 파일 높이 - 0.2m
-    const CULVERT_ON_M = 25;             // 경로가 통로 좌표에서 이 안으로 지나면 통과로 봄
+    const CULVERT_ON_M = 50;             // 경로가 통로 좌표에서 이 안으로 지나면 통과로 봄
     const CULVERT_TIGHT_M = 0.15;        // 표지판 높이와 차 전고 차이가 이보다 작으면 "빠듯함"
     let culvertData = null, culvertGrid = null, culvertLoading = null;
     function loadCulverts() {
