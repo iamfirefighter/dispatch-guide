@@ -218,6 +218,11 @@ footer{margin-top:24px;background:var(--navy);color:#c8d6ea;padding:22px 56px;fo
     <div class="btn"><div class="ic">🔊</div><div><b>경고음</b><small>위험 구간 경고음 켜기, 끄기</small></div></div>
     <div class="btn"><div class="ic">🧭</div><div><b>북쪽 고정</b><small>지도를 북쪽 고정 모드로 전환</small></div></div>
   </div>
+  <div class="label">왼쪽 위 버튼 (경로가 있을 때)</div>
+  <div class="btns">
+    <div class="btn"><div class="ic">⚠️</div><div><b>경로주의사항</b><small>경로 위 주의 구간 목록 다시 보기</small></div></div>
+    <div class="btn"><div class="ic">↔</div><div><b>우회 경로</b><small>하늘색 버튼. 더 나은 대안이 있을 때만 나옴</small></div></div>
+  </div>
   <div class="label">아래 메뉴</div>
   <div class="btns">
     <div class="btn"><div class="ic">▶</div><div><b>바로안내</b><small>출동경로 탐색 시작</small></div></div>
@@ -234,6 +239,11 @@ footer{margin-top:24px;background:var(--navy);color:#c8d6ea;padding:22px 56px;fo
     <div class="btn"><div class="ic">⌄</div><div><b>접기</b><small>아래 메뉴 접기, 펼치기</small></div></div>
   </div>
   <p>지도의 소화전이나 문화재 마커를 누르면 자세한 정보 창이 열립니다.</p>
+  <div class="note">
+    <b class="t">경로주의사항과 우회 경로</b>
+    <p>경로를 만들면 경로 위 주의 구간 목록이 15초 동안 나타났다가 저절로 닫힙니다. 다시 보려면 왼쪽 위 <b>⚠️ 경로주의사항</b>을 누르세요. 목록 제목 줄의 <b>닫기</b>를 누르면 바로 닫힙니다.</p>
+    <p>경로 위 위험이 크고 더 나은 길이 있으면 그 아래에 하늘색 <b>우회 경로</b> 버튼이 나옵니다. 누르면 우회 경로로 바뀌고, 다시 누르면 원래 경로로 돌아옵니다. 우회 경로가 더 안전하다는 보장은 아니며 어느 길로 갈지는 대원이 판단합니다. 위험이 크지 않거나 대안이 없으면 우회 버튼은 나오지 않습니다.</p>
+  </div>
   <div class="note warn">
     <b class="t">주행 중 글자가 거꾸로 보일 때</b>
     <p>경로안내나 주행 중에는 진행 방향이 화면 위쪽이 되도록 지도가 돌아갑니다. 지도 속 도로명과 건물 이름은 카카오맵이 미리 만들어 둔 지도 그림에 들어 있어서 지도와 함께 돌아가고, 진행 방향에 따라 거꾸로 보일 수 있습니다. 오류가 아니라 지도가 돌아가는 방식입니다.</p>
@@ -285,17 +295,17 @@ footer{margin-top:24px;background:var(--navy);color:#c8d6ea;padding:22px 56px;fo
 
   <h3>차종별 기준 치수</h3>
   <table>
-    <thead><tr><th>차종</th><th class="num">전폭</th><th class="num">축간거리</th></tr></thead>
+    <thead><tr><th>차종</th><th class="num">전폭</th><th class="num">축간거리</th><th class="num">전고</th></tr></thead>
     <tbody>
-      <tr><td>카프</td><td class="num">1.82m</td><td class="num">2.42m</td></tr>
-      <tr><td>지휘 / 구급</td><td class="num">2.04m</td><td class="num">3.67m</td></tr>
-      <tr><td>소형</td><td class="num">2.20m</td><td class="num">3.95m</td></tr>
-      <tr><td>중형</td><td class="num">2.50m</td><td class="num">4.26m</td></tr>
-      <tr><td>대형</td><td class="num">2.50m</td><td class="num">4.93m</td></tr>
-      <tr><td>고가 / 굴절</td><td class="num">2.50m</td><td class="num">5.60m</td></tr>
+      <tr><td>카프</td><td class="num">1.82m</td><td class="num">2.42m</td><td class="num">2.50m</td></tr>
+      <tr><td>지휘 / 구급</td><td class="num">2.04m</td><td class="num">3.67m</td><td class="num">2.50m</td></tr>
+      <tr><td>소형</td><td class="num">2.20m</td><td class="num">3.95m</td><td class="num">2.20m</td></tr>
+      <tr><td>중형</td><td class="num">2.50m</td><td class="num">4.26m</td><td class="num">3.20m</td></tr>
+      <tr><td>대형</td><td class="num">2.50m</td><td class="num">4.93m</td><td class="num">3.40m</td></tr>
+      <tr><td>고가 / 굴절</td><td class="num">2.50m</td><td class="num">6.00m</td><td class="num">3.90m</td></tr>
     </tbody>
   </table>
-  <p style="font-size:14px;color:var(--muted)">전폭은 사이드미러를 뺀 값입니다.</p>
+  <p style="font-size:14px;color:var(--muted)">전폭은 사이드미러를 뺀 값입니다. 전고는 낮은 통로 판정에 씁니다.</p>
 
   <h3>직선 도로: 도로 폭과 전폭의 차이</h3>
   <table>
@@ -317,6 +327,24 @@ footer{margin-top:24px;background:var(--navy);color:#c8d6ea;padding:22px 56px;fo
       <tr><td><span class="pill gr">관심</span></td><td>한계가 차종 축간거리보다 0.5m 이상 여유</td></tr>
     </tbody>
   </table>
+
+  <h3>낮은 통로</h3>
+  <p>고속도로 밑을 지나는 낮은 통로는 <b>경로가 그 통로를 지날 때만</b> 알립니다. 통로 자료 높이에서 0.2m를 뺀 값을 현장 표지판 높이로 보고(일부 지역에서 확인), 선택한 차종의 전고와 비교합니다. 차종을 고르지 않으면 가장 큰 차(고가 / 굴절) 기준입니다.</p>
+  <table>
+    <thead><tr><th>판정</th><th>조건</th></tr></thead>
+    <tbody>
+      <tr><td><span class="pill r">통과 불가</span></td><td>표지판 높이가 차종 전고보다 낮음</td></tr>
+      <tr><td><span class="pill a">통과 주의</span></td><td>표지판 높이와 전고의 차이가 0.15m 미만</td></tr>
+    </tbody>
+  </table>
+  <p>통과할 수 있는 통로는 표시하지 않습니다. 경로가 고속도로 위를 달리는 구간에서는 그 밑 통로와 옆길이 해당되지 않아 표시하지 않습니다.</p>
+
+  <h3>농로 확인 필요</h3>
+  <p>경로가 OpenStreetMap에 <b>농로로 표시된 길을 60m 이상</b> 지나는데 그 자리에 도로 폭 자료가 없으면, 지도와 목록에 <b>농로 확인 필요 / 폭 자료 없음</b>이 노랑(경계)으로 나옵니다.</p>
+  <div class="note warn">
+    <b class="t">읽는 법</b>
+    <p>폭을 알려 주는 표시가 아니라 폭 자료가 없는 길이라는 신호입니다. 포장된 길도 농로로 표시될 수 있고, 지도에 없는 농로는 알리지 못합니다. 진입 전에 현장에서 확인하세요.</p>
+  </div>
 
   <h3>어디까지 보나</h3>
   <table>
@@ -471,6 +499,9 @@ footer{margin-top:24px;background:var(--navy);color:#c8d6ea;padding:22px 56px;fo
       <tr><td>출동경로</td><td>목적지까지 경로, 총 거리, 소요 시간</td><td>카카오모빌리티 길찾기. 고속도로 진입 램프 구간은 OpenStreetMap 기반 경로 엔진(OSRM) 사용</td></tr>
       <tr><td>좁은 도로 등급</td><td>경로 위 도로 폭 2m / 3m / 4m 이하 구간과 4m 초과 도로의 폭</td><td>행정안전부 도로명주소 전자지도 도로구간(전국). 폭은 2.0, 3.0, 4.0처럼 등급 값이라 정밀하지 않음</td></tr>
       <tr><td>주행 중 경고</td><td>전방 100m 안 좁은 구간, 급코너, 막다른 길에 대한 판정과 경고음</td><td>위 도로 폭 자료 + 소방차 6종 제원(전폭, 축간거리) + 현재 속도와 진행 방향(GPS). 급코너 통과 한계는 도로 폭, 전폭, 꺾임 각도로 계산한 축간거리 한계</td></tr>
+      <tr><td>낮은 통로</td><td>경로가 지나는 고속도로 밑 통로의 높이와 통과 여부</td><td>한국도로공사 통로(암거) 자료의 높이에서 0.2m를 뺀 값을 표지판 높이로 보고, 소방차 전고와 비교. 일부 지역에서만 확인함</td></tr>
+      <tr><td>농로 확인</td><td>경로가 지나는 농로 중 폭 자료가 없는 구간</td><td>OpenStreetMap 농로 / 임도 자료 + 위 도로 폭 자료(폭 자료가 없는 곳만 표시). 포장 여부는 구분하지 못함</td></tr>
+      <tr><td>우회 경로</td><td>주의 구간이 더 적은 대안 경로</td><td>카카오모빌리티 길찾기에 경유지를 넣어 만든 경로를 위 도로 폭 / 급코너 판정으로 비교. 참고용이며 판단은 대원이 함</td></tr>
       <tr><td>건물 정보</td><td>건축물대장 기준 용도, 층수, 연면적, 구조, 세대수. 자세히 보기에서 대장 항목 확인</td><td>국토교통부 건축HUB 건축물대장(표제부, 총괄표제부, 층별개요, 기본개요)</td></tr>
       <tr><td>특정소방대상물</td><td>이름이 같은 대상물의 유형, 사용승인일, 대규모 화재취약 여부</td><td>소방청 소방빅데이터 개방 API(특정소방대상물). 건물 이름이 정확히 같을 때만 표시</td></tr>
       <tr><td>다중이용업소</td><td>같은 이름의 건물에 등록된 업소의 층, 업종, 상호</td><td>소방청 소방빅데이터 개방 API(다중이용업소). 건물 이름이 정확히 같을 때만 표시</td></tr>
@@ -493,6 +524,8 @@ footer{margin-top:24px;background:var(--navy);color:#c8d6ea;padding:22px 56px;fo
   <div class="sh"><i>13</i><h2>알아둘 점</h2></div>
   <p class="lead">이 앱은 공공데이터를 저장해 두고 보여 주는 참고 자료입니다. <b>실제 현장 상황을 우선 확인하세요.</b></p>
   <ul class="check">
+    <li>출동경로는 카카오 길찾기가 만든 길입니다. 도로 폭을 반영하지 않고 목적지 끝 구간이 지도에 없으면 경로가 목적지 앞에서 끝나거나 농로로 이어질 수 있으니, 마지막 구간은 현장에서 확인하세요.</li>
+    <li>낮은 통로 높이는 한국도로공사 자료 기준이라 실제 표지판과 다를 수 있습니다. 우회 경로는 비교 자료일 뿐이고 어느 길로 갈지는 대원이 판단합니다.</li>
     <li>좁은 도로 폭과 건물, 소방용수시설 위치는 실제와 다를 수 있습니다. 용수시설 거리는 직선거리라 담이나 건물에 막히면 실제 거리는 더 깁니다.</li>
     <li>브리핑의 특정소방대상물과 다중이용업소는 이름이 정확히 같을 때만 뜹니다. 안 뜬다고 해서 대상이 아니라는 뜻은 아닙니다.</li>
     <li>문화재 마커는 대표 좌표 기준이라 실제 건물 위치와 다를 수 있습니다. 목조 문화유산은 화재 확산과 진입 방법을 사전에 확인하세요.</li>
