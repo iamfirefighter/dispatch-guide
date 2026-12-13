@@ -3266,6 +3266,7 @@
     // ===== 출동경로 탐색 및 경로 위 협소·코너 판정 (기존 조건 로직 재사용) =====
     const ROUTE_API_BASE = 'https://still-waterfall-74f1.misty-mode-cd77.workers.dev/route';
     const END_M = (() => { const v = new URLSearchParams(location.search).get('endm'); const n = Number(v); return v !== null && v !== '' && isFinite(n) && n >= 0 && n <= 300 ? n : 300; })();   // 시험용: 주소 끝에 ?endm=150 을 붙이면 우회 점수에서 빼는 목적지 앞 구간이 150m로 줄어듦 (기본 300m)
+    const GRAYOK = new URLSearchParams(location.search).get('grayok') === '1';   // 시험용: 주소 끝에 ?grayok=1 을 붙이면 이름만 없고 자료는 있는 끝 구간(이름 없는 길 250m 이상)은 회색 후보로 보지 않음
     const NOFARM = new URLSearchParams(location.search).get('nofarm') === '1';   // 시험용: 주소 끝에 ?nofarm=1 을 붙이면 우회 탐색의 농로 제외 관문을 건너뜀
     const ROUTE_PRIORITY = (() => { const v = new URLSearchParams(location.search).get('p'); return ['RECOMMEND', 'TIME', 'DISTANCE', 'MAIN_ROAD'].includes(v) ? v : 'RECOMMEND'; })();   // 시험용: 주소 뒤에 &p=MAIN_ROAD 처럼 붙이면 그 옵션으로 경로 요청
     const OSRM_BASE = 'https://still-waterfall-74f1.misty-mode-cd77.workers.dev/osrm';   // 고속도로 진입 램프용 OSRM (나중에 worker 주소로 교체 가능)
@@ -4249,7 +4250,7 @@
       await Promise.all(pool.map(async c => { c.tail = (await detourTail(c.d)) || { n: 1, unk: 1, farm: 0, road: 0, bad: 1, unnamed: 0 }; }));
       if (seq !== detourSeq) return;
       const cand = pool.filter(c => c.tail.bad < 0.5);
-      cand.forEach(c => { c.gray = c.tail.bad >= 0.1 || c.tail.unnamed >= 250; });
+      cand.forEach(c => { c.gray = c.tail.bad >= 0.1 || (!GRAYOK && c.tail.unnamed >= 250); });
       window._detourDbg = res.map(c => ({ via: c.w.rn, bt: c.w.bt, score: Math.round(c.score), grade: c.grade, extraMin: c.extraMin, tail: c.tail && { noData: c.tail.unk, farm: c.tail.farm, road: c.tail.road, n: c.tail.n, unnamed: c.tail.unnamed } }));
       window._detourLate = res.map(c => ({ via: c.w.rn, lat: +Number(c.w.lat).toFixed(5), lng: +Number(c.w.lng).toFixed(5), score: Math.round(c.score * 10) / 10, s0: Math.round(s0 * 10) / 10, ok70: c.score <= s0 * 0.7, extraMin: c.extraMin, lim, extraKm: c.extraKm, tailBad: c.tail ? Math.round(c.tail.bad * 100) : null }));   // 시험용: 규칙 통과 후보의 뒤 관문 기록
       window._detourS0 = { full: Math.round(s0Full * 10) / 10, trim: Math.round(s0 * 10) / 10 };   // 시험용: 원래 경로 점수(전체 / 목적지 앞 300m 제외)
