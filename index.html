@@ -4192,7 +4192,7 @@
           if ((window._cornerDbg || []).some(c => c.turn >= 150)) return nope(w, '150도 급회전', (window._cornerDbg || []).filter(c => c.turn >= 150).map(c => ({ at: c.at, turn: c.turn, inRn: c.inRn, outRn: c.outRn })));           // 150° 이상 되돌아 꺾는 경로(샛길 왕복 등)는 우회 후보에서 제외
           const tot = Number(d.distance || 0);
           await ensureOsmTiles(d.path);
-          { const fl = osmFarmLen(d.path, tot - 300); if (fl >= 150) return nope(w, '농로 150m', { len: Math.round(fl), pts: window._farmHit.filter((_, i) => i % 3 === 0) }); }                            // 농로(임도 포함) / 비포장 위를 150m 넘게 지나는 경로는 제외 (목적지 앞 300m는 뺌)
+          { await ensureTilesForPath(o.path); const f0 = osmFarmLen(o.path, Number(o.distance || 0) - 300); const fl = osmFarmLen(d.path, tot - 300); if (fl - f0 >= 150) return nope(w, '농로 150m', { len: Math.round(fl), base: Math.round(f0), pts: window._farmHit.filter((_, i) => i % 3 === 0) }); }   // 원래 경로가 이미 지나는 농로는 빼고, 우회로가 농로를 150m 넘게 더 지날 때만 제외                            // 농로(임도 포함) / 비포장 위를 150m 넘게 지나는 경로는 제외 (목적지 앞 300m는 뺌)
           const sc = detourScore(hz, tot);
           return { w, d, hz, score: sc, grade: detourGrade(sc), extraMin: Math.round((Number(d.duration || 0) - o.duration) / 60), extraKm: Math.round((Number(d.distance || 0) - Number(o.distance || 0)) / 100) / 10 };
         } catch (er) { return nope(w, '오류', String(er)); }
