@@ -4684,6 +4684,7 @@
       // 검색으로 목적지를 정했다면 CCTV는 이미 그 지점 기준으로 조회됨(고속도로는 이 시점 좌표가 진입 IC 쪽으로 바뀌므로 다시 조회하지 않음)
       if (!isReroute) { if (window.cctvSearched) window.cctvSearched = false; else if (typeof cctvShow === 'function') cctvShow(destItem.y, destItem.x); }
 
+      if (!isReroute) destItem.altTime = false;
       let originLat, originLng;
       if (testOrigin) {
         originLat = testOrigin.lat;
@@ -4714,7 +4715,7 @@
         const params = new URLSearchParams({
           origin: `${originLng},${originLat}`,
           destination: `${destItem.x},${destItem.y}`,
-          priority: ROUTE_PRIORITY
+          priority: (isReroute && destItem.altTime) ? 'TIME' : ROUTE_PRIORITY   // 시간우선으로 고른 경로는 재탐색도 시간우선
         });
         // 고속도로 진입 IC 경유 (재탐색 때는 이미 지났을 수 있어 경유지를 빼고 탐색)
         // 먼저 경유 없이 탐색해서 진입할 IC 톨게이트 150m 안을 지나면 그대로 쓰고, 아니면 경유를 넣어 다시 탐색
@@ -4803,6 +4804,25 @@
               } catch (e) { /* 후보 실패는 무시 */ }
             }
           }
+        }
+
+        // 추천 경로 말고 시간우선 경로도 받아서, 좁은 곳 점수가 확실히 낮으면(10% 넘게) 그 경로로 안내 (추천 경로는 마을 안 좁은 길로 돌 때가 있음)
+        if (!isReroute && !destItem.hwLeg && !hasVia && !(Array.isArray(destItem.cands) && destItem.cands.length) && ROUTE_PRIORITY === 'RECOMMEND') {
+          try {
+            const pT = new URLSearchParams({ origin: `${originLng},${originLat}`, destination: `${destItem.x},${destItem.y}`, priority: 'TIME' });
+            const rT = await fetch(`${ROUTE_API_BASE}?${pT.toString()}`);
+            const dT = await rT.json();
+            if (rT.ok && dT && dT.ok !== false && Array.isArray(dT.path) && dT.path.length > 1 && Math.abs(Number(dT.distance || 0) - Number(data.distance || 0)) > 100) {
+              await ensureTilesForPath(data.path);
+              await ensureTilesForPath(dT.path);
+              const scoreOf = d => detourScore(analyzeRouteBottlenecks(d.path), Number(d.distance || 0));
+              const sRec = scoreOf(data), sTime = scoreOf(dT);
+              const extraSec = Number(dT.duration || 0) - Number(data.duration || 0);
+              const pick = sTime < sRec * 0.9 && extraSec <= Math.max(120, Number(data.duration || 0) * 0.2);
+              window._altPick = { rec: Math.round(sRec * 10) / 10, time: Math.round(sTime * 10) / 10, recKm: Math.round(Number(data.distance || 0) / 100) / 10, timeKm: Math.round(Number(dT.distance || 0) / 100) / 10, extraSec: Math.round(extraSec), pick };   // 시험용
+              if (pick) { data = dT; destItem.altTime = true; }
+            }
+          } catch (e) { console.warn('시간우선 경로 비교 오류', e); }
         }
 
         // 고속도로 피하기 경로가 TG 램프 앞에서 끊기면, 끝에서 450m 앞부터 TG까지 카카오 경로를 다시 받아 램프를 이어 붙임 (이상하면 원래 경로 그대로)
@@ -5130,13 +5150,14 @@
           renderRouteOnMap(data.path, hazards, !isReroute);
           if (first && !isReroute) routeStartUi();
 
+          const altTxt = destItem.altTime ? ' / 시간우선 경로로 안내 / 좁은 곳이 더 적음' : '';
           const dbgTxt = destItem.hwLeg ? ' / 고속도로' + (destItem.hwNote ? ' / ' + destItem.hwNote : '') + String(destItem.dbgAB || '').split(' / ').filter(t => t && !/OSRM|램프|직행|경유|거절|실패/.test(t)).map(t => ' / ' + t).join('') + '<span class="hwWarn">' + HW_WARN.replace('\n', '<br>') + '</span>' : '';
           const distKm = (Number(data.distance || 0) / 1000).toFixed(1);
           const mins = Math.max(1, Math.round(Number(data.duration || 0) / 60));
           const top = hazards[0];
 
           if (top && (top.cls === 'danger' || top.cls === 'warn')) {
-            const sub = `${destItem.name} / ${distKm}km / 약 ${mins}분 / 주의 구간 ${hazards.length}곳${selectedVehicleKey ? '' : ' / 최대 차량 기준'}${dbgTxt}`;
+            const sub = `${destItem.name} / ${distKm}km / 약 ${mins}분 / 주의 구간 ${hazards.length}곳${selectedVehicleKey ? '' : ' / 최대 차량 기준'}${altTxt}${dbgTxt}`;
             setBanner(top.cls, top.title, sub, true);
             clearDetour();
             if (!isReroute && canShowSummary(destItem)) showSummaryList(hazards);
@@ -5146,7 +5167,7 @@
             setBanner(
               'caution',
               `출동경로 / ${distKm}km / 약 ${mins}분`,
-              `${destItem.name} / 경로 위 주의 구간 ${hazards.length}곳 표시됨${dbgTxt}`,
+              `${destItem.name} / 경로 위 주의 구간 ${hazards.length}곳 표시됨${altTxt}${dbgTxt}`,
               true
             );
           }
