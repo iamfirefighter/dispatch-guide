@@ -3318,6 +3318,7 @@
     async function ensureTilesForPath(path) {
       if (!tileIndex || !Array.isArray(path) || path.length === 0) return;
       await loadCulverts();
+      await loadHwKm();
       await getWideIndex();
       let minLat = 90, maxLat = -90, minLng = 180, maxLng = -180;
       for (const p of path) {
@@ -3474,6 +3475,32 @@
         };
       });
     }
+    // 경로가 고속도로 본선 35m 안을 200m 이상 이어서 달리는 구간(= 고속도로 위)을 표시. 그 구간의 낮은 통로 / 옆길 폭 경고는 해당이 없음
+    // 이정 파일이 아직 없으면 null(거르지 않음). 통로 밑을 가로지르는 것처럼 짧게 겹치는 곳은 길이가 짧아 표시되지 않음
+    const HW_ON_DIST_M = 35, HW_ON_RUN_M = 200;
+    function hwOnMask(points) {
+      if (!hwKmData || !points.length) return null;
+      const mask = new Uint8Array(points.length);
+      let runStart = -1, runEnd = -1, lastCum = -1e9, any = false;
+      const flush = () => {
+        if (runStart >= 0 && points[runEnd].cumDist - points[runStart].cumDist >= HW_ON_RUN_M) {
+          for (let k = runStart; k <= runEnd; k++) mask[k] = 1;
+          any = true;
+        }
+        runStart = -1;
+      };
+      for (let i = 0; i < points.length; i++) {
+        const p = points[i];
+        if (p.cumDist - lastCum < 30 && i !== points.length - 1) continue;
+        lastCum = p.cumDist;
+        let on = false;
+        for (const hw in HW_KM_NAME) { const kk = hwKmAt(hw, p.lat, p.lng); if (kk && kk.dist <= HW_ON_DIST_M) { on = true; break; } }
+        if (on) { if (runStart < 0) runStart = i; runEnd = i; } else flush();
+      }
+      flush();
+      return any ? mask : null;
+    }
+
     function analyzeRouteBottlenecks(path) {
       // 차종 미선택이면 가장 큰 차(고가·굴절) 기준으로 판정
       const vAssumed = !VEHICLES[selectedVehicleKey];
@@ -3486,7 +3513,10 @@
       const seenSpot = new Set();
       const hazards = [];
 
-      for (const pt of points) {
+      const hwMask = hwOnMask(points);   // 고속도로 위 구간은 옆길 폭 경고에서 제외
+      for (let pi = 0; pi < points.length; pi++) {
+        const pt = points[pi];
+        if (hwMask && hwMask[pi]) continue;
         const ky = 110540;
         const kx = 111320 * Math.cos(toRad(pt.lat));
         const segs = nearbySegs(pt.lat, pt.lng, ROUTE_ON_PATH_M + 4);
@@ -3659,7 +3689,7 @@
       }
 
       // 5) 낮은 통로(고속도로 밑 암거): 경로가 지나는 통로 중 차 전고보다 낮거나 빠듯한 곳
-      try { culvertHazards(interpolateRoutePoints(path, 5), v, vName).forEach(h => hazards.push(h)); } catch (e) { console.warn('낮은 통로 판정 오류', e); }
+      try { const cvPts = interpolateRoutePoints(path, 5); const cvMask = hwOnMask(cvPts); culvertHazards(cvMask ? cvPts.filter((_, k) => !cvMask[k]) : cvPts, v, vName).forEach(h => hazards.push(h)); } catch (e) { console.warn('낮은 통로 판정 오류', e); }
 
       // 같은 도로의 연속된 조각은 대표 1개로 통합 (더 위험한 쪽 내용으로 표시)
       const roads = hazards.filter(h => h.kind === 'road').sort((a, b) => a.distFromStart - b.distFromStart);
