@@ -3562,6 +3562,18 @@
       const hazards = [];
 
       const hwMask = hwOnMask(points);   // 고속도로 위 구간은 옆길 폭 경고에서 제외
+      // 3단계 급코너 보정용: 경로선이 그 지점에서 실제로 얼마나 꺾이는지 (경로가 곧게 지나가면 옆길 각도만으로 급코너라고 하지 않음)
+      const fineS3 = v ? interpolateRoutePoints(path, 3) : null;
+      const routeTurnNear = (lat, lng) => {
+        if (!fineS3 || fineS3.length < 12) return null;
+        let bi = -1, bd = 1e9;
+        for (let k = 0; k < fineS3.length; k++) { const d = dist(lat, lng, fineS3[k].lat, fineS3[k].lng); if (d < bd) { bd = d; bi = k; } }
+        if (bd > 15) return null;
+        const K3 = 4, at3 = x => fineS3[Math.max(0, Math.min(fineS3.length - 1, x))];
+        return angDiff(
+          bearing(at3(bi - 2 * K3).lat, at3(bi - 2 * K3).lng, at3(bi - K3).lat, at3(bi - K3).lng),
+          bearing(at3(bi + K3).lat, at3(bi + K3).lng, at3(bi + 2 * K3).lat, at3(bi + 2 * K3).lng));
+      };
       for (let pi = 0; pi < points.length; pi++) {
         const pt = points[pi];
         if (hwMask && hwMask[pi]) continue;
@@ -3627,6 +3639,8 @@
                   const ev = evalCorner(v, info, sg.bt);
                   // 막다른 길은 경로가 그 끝점에서 끝날 때만 인정: 끝점 뒤로 경로가 40m 넘게 이어지면 도로 자료에 이어지는 길이 빠진 것이므로 제외 (꺾임은 4단계 급코너 판정이 처리)
                   if (ev.dead && (points[points.length - 1].cumDist - pt.cumDist) > 40) continue;
+                  // 경로선이 그 지점에서 곧게 지나가면(꺾임이 급코너 기준 미만) 도로 끝점의 옆길 각도만으로 급코너라고 하지 않음 (진짜 꺾임은 4단계가 처리)
+                  if (!ev.dead && (ev.cls === 'danger' || ev.cls === 'warn')) { const rt = routeTurnNear(endY, endX); if (rt !== null && rt < CORNER_MIN_DEG) continue; }
                   if (ev.cls === 'danger' || ev.cls === 'warn') {
                     seenSpot.add(spotKey);
                     const typeTxt = ev.dead ? '막다른 길 끝점' : `급코너 ${ev.deg}°`;
