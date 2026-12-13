@@ -3239,6 +3239,7 @@
 
     // ===== 출동경로 탐색 및 경로 위 협소·코너 판정 (기존 조건 로직 재사용) =====
     const ROUTE_API_BASE = 'https://still-waterfall-74f1.misty-mode-cd77.workers.dev/route';
+    const NOFARM = new URLSearchParams(location.search).get('nofarm') === '1';   // 시험용: 주소 끝에 ?nofarm=1 을 붙이면 우회 탐색의 농로 제외 관문을 건너뜀
     const ROUTE_PRIORITY = (() => { const v = new URLSearchParams(location.search).get('p'); return ['RECOMMEND', 'TIME', 'DISTANCE', 'MAIN_ROAD'].includes(v) ? v : 'RECOMMEND'; })();   // 시험용: 주소 뒤에 &p=MAIN_ROAD 처럼 붙이면 그 옵션으로 경로 요청
     const OSRM_BASE = 'https://still-waterfall-74f1.misty-mode-cd77.workers.dev/osrm';   // 고속도로 진입 램프용 OSRM (나중에 worker 주소로 교체 가능)
     const ROUTE_ON_PATH_M = 4.5;   // 실제 최적경로 선 위(좌우 4.5m 이내)에 걸리는 구간만 판정
@@ -4192,7 +4193,7 @@
           if ((window._cornerDbg || []).some(c => c.turn >= 150)) return nope(w, '150도 급회전', (window._cornerDbg || []).filter(c => c.turn >= 150).map(c => ({ at: c.at, turn: c.turn, inRn: c.inRn, outRn: c.outRn })));           // 150° 이상 되돌아 꺾는 경로(샛길 왕복 등)는 우회 후보에서 제외
           const tot = Number(d.distance || 0);
           await ensureOsmTiles(d.path);
-          { await ensureTilesForPath(o.path); const f0 = osmFarmLen(o.path, Number(o.distance || 0) - 300); const fl = osmFarmLen(d.path, tot - 300); if (fl - f0 >= 150) return nope(w, '농로 150m', { len: Math.round(fl), base: Math.round(f0), pts: window._farmHit.filter((_, i) => i % 3 === 0) }); }   // 원래 경로가 이미 지나는 농로는 빼고, 우회로가 농로를 150m 넘게 더 지날 때만 제외                            // 농로(임도 포함) / 비포장 위를 150m 넘게 지나는 경로는 제외 (목적지 앞 300m는 뺌)
+          { await ensureTilesForPath(o.path); const f0 = osmFarmLen(o.path, Number(o.distance || 0) - 300); const fl = osmFarmLen(d.path, tot - 300); if (!NOFARM && fl - f0 >= 150) return nope(w, '농로 150m', { len: Math.round(fl), base: Math.round(f0), pts: window._farmHit.filter((_, i) => i % 3 === 0) }); }   // 원래 경로가 이미 지나는 농로는 빼고, 우회로가 농로를 150m 넘게 더 지날 때만 제외                            // 농로(임도 포함) / 비포장 위를 150m 넘게 지나는 경로는 제외 (목적지 앞 300m는 뺌)
           const sc = detourScore(hz, tot);
           return { w, d, hz, score: sc, grade: detourGrade(sc), extraMin: Math.round((Number(d.duration || 0) - o.duration) / 60), extraKm: Math.round((Number(d.distance || 0) - Number(o.distance || 0)) / 100) / 10 };
         } catch (er) { return nope(w, '오류', String(er)); }
