@@ -24,8 +24,14 @@
   <label><input type="checkbox" id="ov" checked> 도로 데이터 선</label>
   <label><input type="checkbox" id="gr"> 10m 격자</label>
   <label><input type="checkbox" id="lb" checked> 이름/폭 글씨</label>
+  <label><input type="checkbox" id="hy"> V월드 길/이름</label>
+  <label><input type="checkbox" id="rtc" checked> 경로</label>
   <button id="save1">원본 저장</button>
   <button id="save2">겹침 저장</button>
+</div>
+<div class="row">
+  <textarea id="rt" rows="2" style="flex:1;min-width:240px" placeholder="앱 콘솔에서 복사한 경로 좌표를 붙여 넣으세요"></textarea>
+  <button id="rtgo">경로 적용</button>
 </div>
 <div id="msg">불러오기를 누르세요</div>
 <div id="wrap"><canvas id="cv"></canvas></div>
@@ -35,7 +41,8 @@ const Z = 19, T = 256, N = Math.pow(2, Z) * T;
 const DATA = 'chungnam/t_637_180.json';
 const cv = document.getElementById('cv'), cx = cv.getContext('2d');
 const base = document.createElement('canvas'), bx = base.getContext('2d');
-let org = { x: 0, y: 0 }, feats = [];
+let org = { x: 0, y: 0 }, feats = [], route = [], hybOk = false;
+const hyb = document.createElement('canvas'), hx = hyb.getContext('2d');
 const msg = t => { document.getElementById('msg').textContent = t; };
 const gx = lng => (lng + 180) / 360 * N;
 const gy = lat => (1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * N;
@@ -54,6 +61,7 @@ async function loadData() {
 function draw() {
   cv.width = base.width; cv.height = base.height;
   cx.drawImage(base, 0, 0);
+  if (document.getElementById('hy').checked && hybOk) cx.drawImage(hyb, 0, 0);
   const lat0 = (() => { const yy = org.y + cv.height / 2; return Math.atan(Math.sinh(Math.PI * (1 - 2 * yy / N))) * 180 / Math.PI; })();
   const m = mpp(lat0);
   if (document.getElementById('gr').checked) {
@@ -82,18 +90,55 @@ function draw() {
       }
     }
   }
+  if (document.getElementById('rtc').checked && route.length > 1) {
+    const pts = route.map(p => [gx(p.lng) - org.x, gy(p.lat) - org.y]);
+    cx.lineJoin = 'round'; cx.strokeStyle = 'rgba(0,0,0,.6)'; cx.lineWidth = 6; cx.beginPath(); pts.forEach((p, i) => i ? cx.lineTo(p[0], p[1]) : cx.moveTo(p[0], p[1])); cx.stroke();
+    cx.strokeStyle = '#00e5ff'; cx.lineWidth = 3; cx.beginPath(); pts.forEach((p, i) => i ? cx.lineTo(p[0], p[1]) : cx.moveTo(p[0], p[1])); cx.stroke();
+    let cum = 0, nextK = 100; cx.font = 'bold 12px sans-serif';
+    for (let i = 1; i < route.length; i++) {
+      const a = route[i - 1], b = route[i];
+      cum += Math.hypot((b.lng - a.lng) * 111320 * Math.cos(a.lat * Math.PI / 180), (b.lat - a.lat) * 110540);
+      if (cum >= nextK) {
+        const q = pts[i]; if (q[0] > 0 && q[0] < cv.width && q[1] > 0 && q[1] < cv.height) {
+          cx.fillStyle = '#fff'; cx.fillRect(q[0] - 2, q[1] - 2, 5, 5);
+          const t = (nextK / 1000).toFixed(1) + 'km'; cx.lineWidth = 3; cx.strokeStyle = '#000'; cx.strokeText(t, q[0] + 6, q[1] - 6); cx.fillStyle = '#00e5ff'; cx.fillText(t, q[0] + 6, q[1] - 6);
+        }
+        nextK += 100;
+      }
+    }
+    const e = pts[pts.length - 1];
+    cx.fillStyle = '#ff2d2d'; cx.strokeStyle = '#fff'; cx.lineWidth = 2; cx.beginPath(); cx.arc(e[0], e[1], 7, 0, 7); cx.fill(); cx.stroke();
+    cx.font = 'bold 13px sans-serif'; cx.lineWidth = 3; cx.strokeStyle = '#000'; cx.strokeText('목적지', e[0] + 10, e[1] + 4); cx.fillStyle = '#fff'; cx.fillText('목적지', e[0] + 10, e[1] + 4);
+  }
   const barPx = 10 / m;
   cx.fillStyle = '#fff'; cx.fillRect(10, cv.height - 30, barPx + 40, 22);
   cx.fillStyle = '#000'; cx.fillRect(16, cv.height - 18, barPx, 4);
   cx.font = '12px sans-serif'; cx.fillText('10m', 16 + barPx + 6, cv.height - 12);
 }
 
+const hybUrl = (x, y) => PROXY + '?endpoint=' + encodeURIComponent('https://api.vworld.kr/req/wmts/1.0.0/{KEY}/Hybrid/' + Z + '/' + y + '/' + x + '.png');
+async function loadHybrid() {
+  const x0 = Math.round(org.x / T), y0 = Math.round(org.y / T), w = base.width / T, h = base.height / T;
+  hyb.width = base.width; hyb.height = base.height; hx.clearRect(0, 0, hyb.width, hyb.height);
+  let ok = 0; const jobs = [];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) jobs.push(loadImg(hybUrl(x0 + x, y0 + y)).then(im => { if (im) { hx.drawImage(im, x * T, y * T); ok++; } }));
+  await Promise.all(jobs); hybOk = ok > 0;
+  msg('길/이름 타일 ' + ok + '/' + (w * h) + '장');
+}
+function setRoute() {
+  try {
+    const a = JSON.parse(document.getElementById('rt').value.trim());
+    route = a.map(p => Array.isArray(p) ? { lng: +p[0], lat: +p[1] } : { lng: +p.lng, lat: +p.lat }).filter(p => isFinite(p.lat) && isFinite(p.lng));
+    msg('경로 점 ' + route.length + '개 적용');
+  } catch (e) { route = []; msg('경로 글자를 읽지 못했습니다'); }
+  if (base.width) draw();
+}
 async function run() {
   const x0 = +document.getElementById('x0').value, x1 = +document.getElementById('x1').value;
   const y0 = +document.getElementById('y0').value, y1 = +document.getElementById('y1').value;
   const w = x1 - x0 + 1, h = y1 - y0 + 1;
   if (w < 1 || h < 1 || w * h > 36) { msg('타일은 36장 이하로 지정하세요'); return; }
-  base.width = w * T; base.height = h * T; org = { x: x0 * T, y: y0 * T };
+  base.width = w * T; base.height = h * T; org = { x: x0 * T, y: y0 * T }; hybOk = false;
   bx.fillStyle = '#cbd5e1'; bx.fillRect(0, 0, base.width, base.height);
   msg('위성 타일 ' + (w * h) + '장 받는 중...');
   let ok = 0;
@@ -115,7 +160,9 @@ function save(withOv) {
 }
 
 document.getElementById('go').onclick = run;
-['ov', 'gr', 'lb'].forEach(id => document.getElementById(id).onchange = () => base.width && draw());
+['ov', 'gr', 'lb', 'rtc'].forEach(id => document.getElementById(id).onchange = () => base.width && draw());
+document.getElementById('hy').onchange = async () => { if (!base.width) return; if (document.getElementById('hy').checked && !hybOk) await loadHybrid(); draw(); };
+document.getElementById('rtgo').onclick = setRoute;
 document.getElementById('save1').onclick = () => save(false);
 document.getElementById('save2').onclick = () => save(true);
 </script>

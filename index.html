@@ -5290,6 +5290,7 @@
           await ensureTilesForPath(kakaoPath);
           activeRouteDest = destItem;
           activeRouteData = data;
+          window._lastRoutePath = kakaoPath;   // 시험용: 지금 화면에 안내 중인 경로 좌표 (위성 시험 페이지에서 복사해 씀)
 
           const hazards = hwHazFilter(analyzeRouteBottlenecks(kakaoPath), destItem);
           window._cornerMain = (window._cornerDbg || []).slice();   // 시험용: 지금 본선 경로의 꺾임 판정 기록
