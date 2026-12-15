@@ -4414,8 +4414,9 @@
       }
       detourHtml = `<div class="sbox ${cls}" data-detour="1"><div>${line}</div><small>${sub}</small></div>`;
       if (sumPanel && sumPanel.classList.contains('show')) { sumPanel.insertAdjacentHTML('beforeend', detourHtml); clearTimeout(sumTimer); sumTimer = setTimeout(closeSummaryList, 10000); }   // 열려 있으면 10초 더 보여 줌
-      if (o.onBest) o.onBest(best);
-      if (o.onRef) o.onRef(best ? null : tref);   // 추천 우회가 없을 때만, 카카오와 다른 티맵 경로를 같이 보여 줌
+      const tmapBest = !!(best && best.w && best.w.tmap && o.onRef);   // 추천이 티맵 경로면 버튼 대신 지도에 카카오/티맵 두 경로와 점수를 같이 보여 줌
+      if (o.onBest) o.onBest(tmapBest ? null : best);
+      if (o.onRef) o.onRef(tmapBest ? { d: best.d, hz: best.hz } : (best ? null : tref));   // 추천이 경유지 우회면 버튼, 아니면 카카오와 다른 티맵 경로를 같이 보여 줌
     }
     function sumBearing(h) {
       const p = activeRouteData && activeRouteData.path;
