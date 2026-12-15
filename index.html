@@ -1531,6 +1531,42 @@
       return Math.hypot(ax + t * dx, ay + t * dy);
     }
 
+    // ===== 위성 폭 참고 (width_ref.json) =====
+    //  도로 조각마다 지적도 폭 / 위성 측정 폭을 미리 저장한 자료. 참고용이며 경고 등급 색은 바꾸지 않고, 팝업 문구와 우회 점수에만 반영
+    //  진입 주의: 위성 안정 + 위성 3m 이하 + 지적 3m 이하(면적 30㎡ 이상), 또는 사진 판독 포장 폭 3m 이하 / 확인 필요: 둘 중 하나만 3m 이하
+    let widthRef = null, widthRefP = null;
+    function loadWidthRef() {
+      if (!widthRefP) widthRefP = fetch('./width_ref.json').then(r => r.ok ? r.json() : null).then(j => {
+        if (!j || !Array.isArray(j.rows)) return null;
+        const a = j.rows.map(r => ({ lng: r[0], lat: r[1], b: r[2], jw: r[3], ja: r[4], sw: r[5], st: r[6], photo: false }));
+        (j['사진판독'] || []).forEach(p => { if (p['판정'] === '포장 폭 확인' && !/재확인/.test(p['메모'] || '') && isFinite(p['폭m'])) a.push({ lng: p.lng, lat: p.lat, b: null, w: p['폭m'], photo: true }); });
+        widthRef = a; return a;
+      }).catch(() => { widthRefP = null; return null; });
+      return widthRefP;
+    }
+    function refRowState(r) {
+      if (r.photo) return r.w <= 3 ? 'enter' : null;
+      const jn = r.jw != null && r.jw <= 3 && r.ja >= 30, sn = r.sw != null && r.sw <= 3;
+      if (r.st === 1 && sn && jn) return 'enter';
+      return (jn || sn) ? 'check' : null;
+    }
+    // 이 도로 조각(featId)에 해당하는 참고 자료를 찾아 'enter' / 'check' / null 로 돌려줌 (자료 점이 같은 조각 위에 있을 때만 인정)
+    function refState(sg, lat, lng) {
+      if (!widthRef || sg.featId == null) return null;
+      const ky = 110540, kx = 111320 * Math.cos(toRad(lat));
+      let out = null;
+      for (const r of widthRef) {
+        if (Math.abs(r.lat - lat) * ky > 400 || Math.abs(r.lng - lng) * kx > 400) continue;
+        if (r.b !== null && Math.abs(r.b - sg.bt) > 0.01) continue;
+        const st = refRowState(r);
+        if (!st || (out === 'enter')) continue;
+        if (!nearbySegs(r.lat, r.lng, 6).some(x => x.featId === sg.featId)) continue;
+        if (st === 'enter' || !out) out = st;
+      }
+      return out;
+    }
+    loadWidthRef();
+
     // ===== 전방 핵심 지점 삼각형 마커 (최대 1개) =====
     function makeHazardEl(label, color) {
       const wrap = document.createElement('div');
@@ -3691,6 +3727,7 @@
               distFromStart: Math.round(pt.cumDist),
               rn: sg.rn || '도로명 없음',
               bt: sg.bt,
+              ref: (() => { try { return refState(sg, pt.lat, pt.lng); } catch (e) { return null; } })(),
               title: `${sg.rn || '협소 도로'} / ${detail}`,
               badge: `${fmtDist(pt.cumDist)} / ${sg.bt.toFixed(1)}m`
             });
@@ -3837,6 +3874,7 @@
         const gap = prev ? h.distFromStart - prev.lastDist : 1e9;
         if (prev && prev.rn === h.rn && gap <= (h.rn === '도로명 없음' ? 60 : 150)) {
           prev.lastDist = h.distFromStart;
+          if (h.ref === 'enter' || (h.ref && !prev.ref)) prev.ref = h.ref;
           if (RANK[h.cls] < RANK[prev.cls] || (RANK[h.cls] === RANK[prev.cls] && h.bt < prev.bt)) {
             prev.cls = h.cls; prev.bt = h.bt; prev.title = h.title;
           }
@@ -3846,6 +3884,7 @@
           merged.push(h);
         }
       }
+      merged.forEach(h => { if (h.ref) h.title += h.ref === 'enter' ? ' / 위성 참고 진입 주의' : ' / 위성 참고 확인 필요'; });
       // 큰 길 위를 달리는데 좁은 길과 겹친 구간이 30m 미만이면 (옆길 합류 등) 경고에서 제외
       const dbgRemoved = [], dbgMerged = merged.map(h => [h.rn, h.bt, h.distFromStart, h.lastDist]);
       for (let i = merged.length - 1; i >= 0; i--) {
@@ -4075,7 +4114,7 @@
       for (const h of hz) {
         if (h.farm) continue;   // 농로 확인 알림은 우회 점수에 넣지 않음
         if (tot > 0 && h.distFromStart >= tot - END_M) continue;
-        if (h.kind === 'road') sc += Math.max(30, (h.lastDist || h.distFromStart) - h.distFromStart + 30) / 100 * (h.cls === 'danger' ? 3 : h.cls === 'warn' ? 2 : 0.5);
+        if (h.kind === 'road') { const w0 = h.cls === 'danger' ? 3 : h.cls === 'warn' ? 2 : 0.5; sc += Math.max(30, (h.lastDist || h.distFromStart) - h.distFromStart + 30) / 100 * (h.ref === 'enter' ? Math.max(w0, 2) : w0); }   // 위성 참고 진입 주의는 최소 2점(경계)으로 셈
         else sc += h.cls === 'danger' ? 3 : (h.cls === 'warn' ? 2 : 0);
       }
       return sc;
