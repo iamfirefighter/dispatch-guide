@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>위성 시험</title>
+<style>
+  body { margin: 0; padding: 10px; font: 14px/1.5 sans-serif; background: #f1f5f9; color: #0f172a; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+  input[type=number] { width: 86px; padding: 4px; }
+  button { padding: 6px 12px; border: 1px solid #334155; border-radius: 8px; background: #fff; font-size: 14px; }
+  #msg { margin: 6px 0; color: #475569; }
+  #wrap { overflow: auto; border: 1px solid #94a3b8; background: #cbd5e1; max-width: 100%; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<div class="row">
+  <span>타일 x</span><input id="x0" type="number" value="447776"> ~ <input id="x1" type="number" value="447778">
+  <span>y</span><input id="y0" type="number" value="205642"> ~ <input id="y1" type="number" value="205646">
+  <button id="go">불러오기</button>
+</div>
+<div class="row">
+  <label><input type="checkbox" id="ov" checked> 도로 데이터 선</label>
+  <label><input type="checkbox" id="gr"> 10m 격자</label>
+  <label><input type="checkbox" id="lb" checked> 이름/폭 글씨</label>
+  <button id="save1">원본 저장</button>
+  <button id="save2">겹침 저장</button>
+</div>
+<div id="msg">불러오기를 누르세요</div>
+<div id="wrap"><canvas id="cv"></canvas></div>
+<script>
+const PROXY = 'https://mxm4qpy3brd0bl1f.cx7.lambda-web.ap-northeast-2.on.aws/';
+const Z = 19, T = 256, N = Math.pow(2, Z) * T;
+const DATA = 'chungnam/t_637_180.json';
+const cv = document.getElementById('cv'), cx = cv.getContext('2d');
+const base = document.createElement('canvas'), bx = base.getContext('2d');
+let org = { x: 0, y: 0 }, feats = [];
+const msg = t => { document.getElementById('msg').textContent = t; };
+const gx = lng => (lng + 180) / 360 * N;
+const gy = lat => (1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * N;
+const mpp = lat => 156543.03392 * Math.cos(lat * Math.PI / 180) / Math.pow(2, Z);
+const tileUrl = (x, y) => PROXY + '?endpoint=' + encodeURIComponent('https://api.vworld.kr/req/wmts/1.0.0/{KEY}/Satellite/' + Z + '/' + y + '/' + x + '.jpeg');
+const loadImg = u => new Promise(res => { const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => res(im); im.onerror = () => res(null); im.src = u; });
+
+async function loadData() {
+  if (feats.length) return;
+  try {
+    const j = await (await fetch(DATA)).json();
+    feats = (j.f || []).map(f => ({ n: f.n, b: f.b, parts: (Array.isArray(f.c[0][0]) ? f.c : [f.c]) }));
+  } catch (e) { msg('도로 데이터를 못 불러왔습니다 / 위성만 표시합니다'); }
+}
+
+function draw() {
+  cv.width = base.width; cv.height = base.height;
+  cx.drawImage(base, 0, 0);
+  const lat0 = (() => { const yy = org.y + cv.height / 2; return Math.atan(Math.sinh(Math.PI * (1 - 2 * yy / N))) * 180 / Math.PI; })();
+  const m = mpp(lat0);
+  if (document.getElementById('gr').checked) {
+    cx.strokeStyle = 'rgba(255,255,255,.45)'; cx.lineWidth = 1;
+    const step = 10 / m;
+    for (let x = 0; x < cv.width; x += step) { cx.beginPath(); cx.moveTo(x, 0); cx.lineTo(x, cv.height); cx.stroke(); }
+    for (let y = 0; y < cv.height; y += step) { cx.beginPath(); cx.moveTo(0, y); cx.lineTo(cv.width, y); cx.stroke(); }
+  }
+  if (document.getElementById('ov').checked) {
+    const showLb = document.getElementById('lb').checked;
+    for (const f of feats) {
+      const col = f.b <= 2.5 ? '#ff2d2d' : f.b <= 3.5 ? '#ff9f0a' : '#ffe14a';
+      for (const part of f.parts) {
+        const pts = part.map(p => [gx(p[0]) - org.x, gy(p[1]) - org.y]);
+        if (!pts.some(p => p[0] > -50 && p[0] < cv.width + 50 && p[1] > -50 && p[1] < cv.height + 50)) continue;
+        cx.strokeStyle = col; cx.lineWidth = 1.5; cx.beginPath();
+        pts.forEach((p, i) => i ? cx.lineTo(p[0], p[1]) : cx.moveTo(p[0], p[1])); cx.stroke();
+        if (showLb && pts.length > 1) {
+          const mid = pts[Math.floor(pts.length / 2)];
+          if (mid[0] > 0 && mid[0] < cv.width && mid[1] > 0 && mid[1] < cv.height) {
+            const t = f.n + ' ' + f.b + 'm';
+            cx.font = 'bold 12px sans-serif'; cx.lineWidth = 3; cx.strokeStyle = '#000'; cx.strokeText(t, mid[0] + 3, mid[1] - 3);
+            cx.fillStyle = '#fff'; cx.fillText(t, mid[0] + 3, mid[1] - 3);
+          }
+        }
+      }
+    }
+  }
+  const barPx = 10 / m;
+  cx.fillStyle = '#fff'; cx.fillRect(10, cv.height - 30, barPx + 40, 22);
+  cx.fillStyle = '#000'; cx.fillRect(16, cv.height - 18, barPx, 4);
+  cx.font = '12px sans-serif'; cx.fillText('10m', 16 + barPx + 6, cv.height - 12);
+}
+
+async function run() {
+  const x0 = +document.getElementById('x0').value, x1 = +document.getElementById('x1').value;
+  const y0 = +document.getElementById('y0').value, y1 = +document.getElementById('y1').value;
+  const w = x1 - x0 + 1, h = y1 - y0 + 1;
+  if (w < 1 || h < 1 || w * h > 36) { msg('타일은 36장 이하로 지정하세요'); return; }
+  base.width = w * T; base.height = h * T; org = { x: x0 * T, y: y0 * T };
+  bx.fillStyle = '#cbd5e1'; bx.fillRect(0, 0, base.width, base.height);
+  msg('위성 타일 ' + (w * h) + '장 받는 중...');
+  let ok = 0;
+  const jobs = [];
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    jobs.push(loadImg(tileUrl(x, y)).then(im => { if (im) { bx.drawImage(im, (x - x0) * T, (y - y0) * T); ok++; } }));
+  }
+  await Promise.all(jobs); await loadData();
+  msg('타일 ' + ok + '/' + (w * h) + '장 / 1픽셀 약 ' + mpp(36.13).toFixed(3) + 'm' + (ok < w * h ? ' / 일부 실패(프록시 TOKEN이나 접속 확인)' : ''));
+  draw();
+}
+
+function save(withOv) {
+  const c = document.createElement('canvas'); c.width = base.width; c.height = base.height;
+  if (withOv) { draw(); c.getContext('2d').drawImage(cv, 0, 0); } else c.getContext('2d').drawImage(base, 0, 0);
+  try {
+    c.toBlob(b => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = withOv ? 'sat_overlay.png' : 'sat_raw.png'; a.click(); }, 'image/png');
+  } catch (e) { msg('저장 실패: 이 페이지는 github.io 주소에서 열어야 합니다'); }
+}
+
+document.getElementById('go').onclick = run;
+['ov', 'gr', 'lb'].forEach(id => document.getElementById(id).onchange = () => base.width && draw());
+document.getElementById('save1').onclick = () => save(false);
+document.getElementById('save2').onclick = () => save(true);
+</script>
+</body>
+</html>
