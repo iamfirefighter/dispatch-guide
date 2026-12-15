@@ -3695,7 +3695,7 @@
                       bt: sg.bt,
                       title: `${typeTxt} / ${ev.verdict}`,
                       sub: `${sg.rn || '도로명 없음'} / ${vName} 축간거리 ${fmtMm(v.wheelbaseMm)}m${ev.limit > 0 ? ` / 한계 ${ev.limit.toFixed(2)}m` : ''}`,
-                      badge: `${fmtDist(pt.cumDist)} / ${typeTxt}<br>${ev.verdict}`
+                      badge: `${typeTxt}<br>${ev.verdict}`
                     });
                   }
                 }
@@ -3784,7 +3784,7 @@
                 bt: Math.min(inB, outB),
                 title: `${typeTxt} / ${ev.verdict}`,
                 sub: `${rnName}`,
-                badge: `${fmtDist(b.cumDist)} / ${typeTxt}<br>${ev.verdict}`
+                badge: `${typeTxt}<br>${ev.verdict}`
               });
             }
           }
@@ -3832,6 +3832,9 @@
         let best = points[0];
         for (const p of points) { if (p.cumDist <= target) best = p; else break; }
         if (best) { h.lat = best.lat; h.lng = best.lng; }
+        // 마커 글씨: 구간 시작까지 남은 예고 거리 (10m 단위). 거의 구간 시작이면 '여기부터'
+        const leadM = Math.round(Math.max(0, h.distFromStart - (best ? best.cumDist : h.distFromStart)) / 10) * 10;
+        h.badge = `${leadM >= 10 ? '이 앞 ' + leadM + 'm' : '여기부터'} / ${h.bt.toFixed(1)}m`;
       }
       // 급코너 마커는 경로선이 실제로 가장 꺾이는 곳(앞뒤 30m 안)에 맞춤: 6m 구간의 방향 변화가 가장 큰 점, 같은 값이 이어지면 가운데
       try {
@@ -3850,7 +3853,7 @@
           for (let i = lo; i <= hi; i++) if (tAt(i) >= best - 3) { if (f < 0) f = i; l = i; }
           const m = Math.round((f + l) / 2);
           h.lat = fp[m].lat; h.lng = fp[m].lng; h.distFromStart = Math.round(fp[m].cumDist);
-          h.badge = `${fmtDist(fp[m].cumDist)} / ${(h.title || '').split(' / ')[0]}<br>${(h.title || '').split(' / ')[1] || ''}`;
+          h.badge = `${(h.title || '').split(' / ')[0]}<br>${(h.title || '').split(' / ')[1] || ''}`;
         }
       } catch (e) { console.warn('회전 마커 위치 보정 오류', e); }
       const out = merged.concat(spots);
