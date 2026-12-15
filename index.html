@@ -243,6 +243,8 @@
       background: rgba(15,23,42,.92); color: #fff; font: 700 11px/1.2 sans-serif;
       white-space: nowrap; text-align: center;
     }
+    /* 많이 확대하면 마커 아래 글씨를 숨김 (삼각형만 남기고, 누르면 말풍선으로 내용 표시) */
+    #map.badge-off .turn-marker .badge { display: none; }
     /* ===== 말풍선 우측 X 닫기 버튼 2배 확대 ===== */
     #map img[src*="iw_close"] {
       width: 28px !important;
@@ -1108,6 +1110,10 @@
       });
       setTimeout(() => { if (map) map.relayout(); }, 150);
       infoWin = new UprightInfo();
+      const BADGE_HIDE_LEVEL = 2;   // 지도 확대 단계가 이 값 이하(많이 확대)면 마커 글씨 숨김
+      const syncBadges = () => { const mp = document.getElementById('map'); if (mp && map) mp.classList.toggle('badge-off', map.getLevel() <= BADGE_HIDE_LEVEL); };
+      kakao.maps.event.addListener(map, 'zoom_changed', syncBadges);
+      syncBadges();
       let lastIdleAt = 0;
       kakao.maps.event.addListener(map, 'idle', () => {
         const now = Date.now();
