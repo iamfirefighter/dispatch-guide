@@ -1565,6 +1565,32 @@
       }
       return out;
     }
+    // 이 도로 조각에 해당하는 사진 판독 폭(가장 좁은 값)을 돌려줌. 없으면 null
+    function refPhotoW(sg, lat, lng) {
+      if (!widthRef || sg.featId == null) return null;
+      const ky = 110540, kx = 111320 * Math.cos(toRad(lat));
+      let out = null;
+      for (const r of widthRef) {
+        if (!r.photo || !isFinite(r.w)) continue;
+        if (Math.abs(r.lat - lat) * ky > 400 || Math.abs(r.lng - lng) * kx > 400) continue;
+        if (!nearbySegs(r.lat, r.lng, 6).some(x => x.featId === sg.featId)) continue;
+        if (out === null || r.w < out) out = r.w;
+      }
+      return out;
+    }
+    // 마커 말풍선의 공공데이터 / 위성 표
+    function satTableHtml(hz) {
+      const pub = isFinite(hz.bt) ? hz.bt.toFixed(1) + 'm' : '-';
+      let sat = null, note = '';
+      if (hz.satW != null) { sat = '약 ' + hz.satW.toFixed(1) + 'm'; if (hz.satW < hz.bt - 0.5) note = '위성이 더 좁음'; }
+      else if (hz.ref) sat = '확인 필요';
+      if (sat === null) return `<div style="margin-top:4px;">공공데이터 ${pub}</div>`;
+      const cell = 'border:1px solid #cbd5e1;padding:3px 6px;text-align:center;';
+      return `<table style="margin-top:6px;border-collapse:collapse;width:100%;font-size:12px;">` +
+        `<tr><th style="${cell}background:#f1f5f9;">공공데이터</th><th style="${cell}background:#f1f5f9;">위성</th></tr>` +
+        `<tr><td style="${cell}">${pub}</td><td style="${cell}${note ? 'font-weight:700;' : ''}">${sat}</td></tr></table>` +
+        (note ? `<div style="margin-top:3px;font-weight:700;color:#b45309;">${note}</div>` : '');
+    }
     loadWidthRef();
 
     // ===== 전방 핵심 지점 삼각형 마커 (최대 1개) =====
@@ -3709,6 +3735,7 @@
             seenSeg.add(segKey);
             let cls = tierOf(sg.bt);
             let detail = `도로폭 ${sg.bt.toFixed(1)}m (${TIERS[cls].name})`;
+            let mtxt = TIERS[cls].name;
 
             if (v) {
               const margin = +(sg.bt - v.width).toFixed(2);
@@ -3716,6 +3743,9 @@
               detail = margin < 0
                 ? `도로폭 ${sg.bt.toFixed(1)}m / ${vName} 전폭(${fmtMm(v.widthMm)}m)보다 ${Math.abs(margin).toFixed(2)}m 좁음`
                 : `도로폭 ${sg.bt.toFixed(1)}m / ${vName} 여유 +${margin.toFixed(2)}m`;
+              mtxt = margin < 0
+                ? `${vName} 전폭(${fmtMm(v.widthMm)}m)보다 ${Math.abs(margin).toFixed(2)}m 좁음`
+                : `${vName} 여유 +${margin.toFixed(2)}m`;
             }
 
             // 마커는 옆 도로 중심이 아니라 실제 최적경로 선 위(pt.lat, pt.lng)에 정확히 표시
@@ -3728,6 +3758,8 @@
               rn: sg.rn || '도로명 없음',
               bt: sg.bt,
               ref: (() => { try { return refState(sg, pt.lat, pt.lng); } catch (e) { return null; } })(),
+              satW: (() => { try { return refPhotoW(sg, pt.lat, pt.lng); } catch (e) { return null; } })(),
+              mtxt,
               title: `${sg.rn || '협소 도로'} / ${detail}`,
               badge: `${fmtDist(pt.cumDist)} / ${sg.bt.toFixed(1)}m`
             });
@@ -3875,8 +3907,9 @@
         if (prev && prev.rn === h.rn && gap <= (h.rn === '도로명 없음' ? 60 : 150)) {
           prev.lastDist = h.distFromStart;
           if (h.ref === 'enter' || (h.ref && !prev.ref)) prev.ref = h.ref;
+          if (h.satW != null) prev.satW = prev.satW == null ? h.satW : Math.min(prev.satW, h.satW);
           if (RANK[h.cls] < RANK[prev.cls] || (RANK[h.cls] === RANK[prev.cls] && h.bt < prev.bt)) {
-            prev.cls = h.cls; prev.bt = h.bt; prev.title = h.title;
+            prev.cls = h.cls; prev.bt = h.bt; prev.title = h.title; prev.mtxt = h.mtxt;
           }
           prev.badge = `${fmtDist(prev.distFromStart)} / ${prev.bt.toFixed(1)}m`;
         } else {
@@ -3975,7 +4008,9 @@
           }
           const html =
             `<div style="width:260px;box-sizing:border-box;padding:8px 44px 8px 10px;font-size:12px;line-height:1.5;white-space:normal;word-break:keep-all;">` +
-            `<b style="font-size:14px;">${hz.title}</b><br>` +
+            (hz.kind === 'road' && hz.mtxt
+              ? `<b style="font-size:14px;">${hz.rn} / ${hz.mtxt}</b>${satTableHtml(hz)}<div style="margin-top:4px;"></div>`
+              : `<b style="font-size:14px;">${hz.title}</b><br>`) +
             (hz.sub ? `${hz.sub}<br>` : `출발 기준 약 ${(hz.distFromStart / 1000).toFixed(1)}km / ${hz.rn}<br>`) +
             `<div style="margin-top:4px;color:#64748b;font-size:11px;">※ 공공데이터 기준, 실제와 다를 수 있음</div></div>`;
           infoWin.setContent(html);
