@@ -4778,6 +4778,8 @@
       if (!isReroute) { if (window.cctvSearched) window.cctvSearched = false; else if (typeof cctvShow === 'function') cctvShow(destItem.y, destItem.x); }
 
       if (!isReroute) destItem.altTime = false;
+      if (!isReroute) { window._rgRun = (window._rgRun || 0) + 1; try { clearDetour(); const ob = document.getElementById('routeDetourBar'); if (ob) ob.remove(); } catch (e) {} }   // 새 목적지: 이전 우회 버튼/검색 결과 정리
+      const myRun = window._rgRun || 0;
       let originLat, originLng;
       if (testOrigin) {
         originLat = testOrigin.lat;
@@ -5304,7 +5306,7 @@
               true
             );
           }
-          if (!isReroute && !destItem.hwLeg && !detourDone) { detourDone = true; findDetour({ onBest: b => { detourBest = b; drawDetourBar(); }, onRef: r => { altRef = r ? { cur: { name: '카카오', d: data }, alt: { name: '티맵', d: r.d } } : null; drawAlt(); }, oLat: Number(originLat), oLng: Number(originLng), dLat: Number(destItem.y), dLng: Number(destItem.x), path: kakaoPath, duration: Number(data.duration || 0), distance: Number(data.distance || 0), hazards }); }
+          if (!isReroute && !destItem.hwLeg && !detourDone) { detourDone = true; findDetour({ onBest: b => { if (myRun !== window._rgRun) return; detourBest = b; drawDetourBar(); }, onRef: r => { if (myRun !== window._rgRun) return; altRef = r ? { cur: { name: '카카오', d: data }, alt: { name: '티맵', d: r.d } } : null; drawAlt(); }, oLat: Number(originLat), oLng: Number(originLng), dLat: Number(destItem.y), dLng: Number(destItem.x), path: kakaoPath, duration: Number(data.duration || 0), distance: Number(data.distance || 0), hazards }); }
         };
         const clearChoice = () => {
           (window._rcPolys || []).forEach(p => p.setMap(null));
