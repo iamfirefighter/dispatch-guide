@@ -2456,6 +2456,24 @@
     let heliAllList = null, heliAirEl = null, heliAirCtx = null, heliAirSel = 0, heliAirSeq = 0;
     let heliAirDest = null, heliAirQ = '', heliAirRes = null, heliAirFold = true;   // 접힌 띠로 시작   // 패널 안에서 고른 비교용 병원 (출동 목적지는 안 바뀜)
     const heliAirRouteCache = {};
+    // 소방청 일일실적의 시도별 헬기 운항/정비 대수 (워커 /heli-status). 못 받으면 null → 걸러내지 않음
+    let heliStat = null, heliStatAt = 0;
+    async function heliStatLoad() {
+      if (heliStat && Date.now() - heliStatAt < 30 * 60 * 1000) return heliStat;
+      try {
+        const r = await fetch(ROUTE_API_BASE.replace(/\/route$/, '/heli-status'));
+        const j = await r.json();
+        if (j && j.ok && j.sido) { heliStat = j; heliStatAt = Date.now(); }
+      } catch (e) {}
+      return heliStat;
+    }
+    function heliSidoOf(n) {
+      n = String(n || '');
+      if (/^중앙/.test(n)) return '중앙';
+      if (/^강원/.test(n)) return '강원';
+      const m = n.match(/^(서울|부산|대구|인천|광주|대전|울산|경기|충북|충남|전북|전남|경북|경남|제주)/);
+      return m ? m[1] : null;
+    }
 
     function airMin(km) { return Math.ceil(km / (AIR_KTS * 1.852 / 60)); }
     function heliIsRoof(h) { return /옥상|고층건축물/.test((h.k || '') + ' ' + (h.n || '') + ' ' + (h.a || '')); }
@@ -2507,11 +2525,21 @@
       if (!isFinite(oy) || !isFinite(ox)) return { err: '위치를 확인할 수 없습니다' };
       const lz = await heliAirPickLanding(list, oy, ox, oy, ox);
       if (!lz) return { err: '가까운 헬기장이 없습니다' };
-      const units = list.filter(h => h.air).map(h => {
+      const hs = await heliStatLoad();
+      const ranked = list.filter(h => h.air).map(h => {
         const km = dist(lz.h.y, lz.h.x, h.y, h.x) / 1000;
         return { h, km, b: AIR_TAKEOFF_MIN + airMin(km) };
-      }).sort((a, b) => a.km - b.km).slice(0, 3);
-      const ctx = { oy, ox, lz: lz.h, a: lz.r.min, aKm: lz.r.km, units, dest: null };
+      }).sort((a, b) => a.km - b.km);
+      const units = [], skip = [];
+      for (const u of ranked) {
+        if (units.length >= 3) break;
+        const s = hs && hs.sido ? hs.sido[heliSidoOf(u.h.n)] : null;
+        if (s && s.own > 0 && s.fly === 0) { skip.push(u.h.n); continue; }   // 헬기가 모두 정비 중
+        u.st = s || null;
+        units.push(u);
+      }
+      if (!units.length) return { err: '운항 가능한 항공대가 없습니다. 상황실에 확인하세요' };
+      const ctx = { oy, ox, lz: lz.h, a: lz.r.min, aKm: lz.r.km, units, skip, hsDate: hs ? hs.date : '', hsOk: !!hs, dest: null };
       const dI = heliAirDest || destItem;
       if (dI && isFinite(dI.x) && isFinite(dI.y)) {
         const dy = dI.y, dx = dI.x;
@@ -2552,8 +2580,9 @@
         h += '<div ' + bx('font-size:12px;color:#456;margin:11px 0 5px') + '>' + esc(c.lz.n) + ' 기준 출동항공대 순위</div>';
         c.units.forEach((u, i) => {
           const on = i === heliAirSel;
-          h += '<div data-i="' + i + '" ' + bx('display:flex;align-items:center;background:' + (on ? '#2c3e75' : '#1e2a4a') + ';color:#fff;border-radius:8px;padding:9px 11px;margin-bottom:5px;cursor:pointer;' + (on ? 'outline:2px solid #facc15;' : '')) + '><b ' + bx('width:22px;font-size:16px') + '>' + (i + 1) + '</b><span ' + bx('flex:1') + '>' + esc(u.h.n) + '</span><span><b>약 ' + u.b + '분 후 도착</b> (' + Math.round(u.km) + 'km)</span></div>';
+          h += '<div data-i="' + i + '" ' + bx('display:flex;align-items:center;background:' + (on ? '#2c3e75' : '#1e2a4a') + ';color:#fff;border-radius:8px;padding:9px 11px;margin-bottom:5px;cursor:pointer;' + (on ? 'outline:2px solid #facc15;' : '')) + '><b ' + bx('width:22px;font-size:16px') + '>' + (i + 1) + '</b><span ' + bx('flex:1') + '>' + esc(u.h.n) + (u.st ? '<span ' + bx('display:block;font-size:11px;opacity:.75') + '>운항 ' + u.st.fly + '대' + (u.st.mnt > 0 ? ' / 일부 정비' : '') + '</span>' : '') + '</span><span><b>약 ' + u.b + '분 후 도착</b> (' + Math.round(u.km) + 'km)</span></div>';
         });
+        if (c.skip && c.skip.length) h += '<div ' + bx('font-size:11px;color:#777;margin:0 0 4px') + '>제외(정비 중): ' + esc(c.skip.join(' / ')) + '</div>';
         h += '<div ' + bx('display:flex;gap:6px;margin:13px 0 5px') + '><input id="heliAirQ" type="text" placeholder="이송병원 검색" ' + bx('flex:1;min-width:0;font-size:15px;padding:8px 10px;border:1px solid #bbb;border-radius:8px') + '><button type="button" id="heliAirGo" ' + bx('font-size:14px;padding:8px 12px;border:1px solid #1a56db;background:#1a56db;color:#fff;border-radius:8px;cursor:pointer') + '>검색</button></div>';
         if (heliAirRes) {
           if (!heliAirRes.length) h += '<div ' + bx('font-size:13px;color:#555;padding:4px 2px') + '>검색 결과가 없습니다</div>';
@@ -2579,7 +2608,8 @@
             + (d.amb != null ? '<div>환자 인계 <b>' + AIR_HAND2_MIN + '분</b></div><div>구급차 이동 <b>약 ' + d.amb + '분</b></div>' : '')
             + '</div>';
         }
-        h += '<div ' + bx('font-size:11px;color:#777;margin-top:8px;text-align:center') + '>산출시간, 비행경로, 이착륙장, 헬기가동여부는<br><b>상황실에 별도 확인이 필요합니다</b></div>';
+        const hd = /^\d{8}$/.test(c.hsDate || '') ? Number(c.hsDate.slice(4, 6)) + '월 ' + Number(c.hsDate.slice(6, 8)) + '일' : '';
+        h += '<div ' + bx('font-size:11px;color:#777;margin-top:8px;text-align:center') + '>' + (c.hsOk ? '운항 현황: 소방청 일일실적' + (hd ? ' ' + hd + '자' : '') + '<br>' : '운항 현황을 불러오지 못했습니다<br>') + '산출시간, 비행경로, 이착륙장, 헬기가동여부는<br><b>상황실에 별도 확인이 필요합니다</b></div>';
       }
       heliAirEl.innerHTML = h;
       const x = document.getElementById('heliAirX');
