@@ -40,6 +40,7 @@
   <button id="aiCopy">결과 표 복사</button>
 </div>
 <div id="aiOut" style="padding:6px 8px;font:13px/1.5 sans-serif;white-space:pre-wrap"></div>
+<img id="aiImg" style="max-width:340px;margin:0 8px 6px">
 <div id="msg">불러오기를 누르세요</div>
 <div id="wrap"><canvas id="cv"></canvas></div>
 <script>
@@ -212,28 +213,76 @@ document.getElementById('hy').onchange = async () => { if (!base.width) return; 
 document.getElementById('bd').onchange = async () => { if (!base.width) return; if (document.getElementById('bd').checked && !bldOk) { msg('건물 윤곽 받는 중...'); await loadBlds(); } draw(); };
 const WORKER = 'https://still-waterfall-74f1.misty-mode-cd77.workers.dev/sat-width';
 const aiLog = [];
+// 따라가기: 도로 선(pts) 위 (seg=i, t) 지점에서 s픽셀만큼 앞(+)/뒤(-)로 간 점과 진행 방향
+const walkLine = (pts, i, t, s) => {
+  let seg = i, tt = t, rem = Math.abs(s); const dir = s >= 0 ? 1 : -1;
+  for (;;) {
+    const a = pts[seg - 1], b = pts[seg];
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1e-9;
+    const avail = dir > 0 ? (1 - tt) * len : tt * len;
+    const last = dir > 0 ? seg >= pts.length - 1 : seg <= 1;
+    if (rem <= avail || last) {
+      const adv = Math.min(rem, avail) / len; tt = dir > 0 ? tt + adv : tt - adv;
+      return { x: a[0] + (b[0] - a[0]) * tt, y: a[1] + (b[1] - a[1]) * tt, tx: (b[0] - a[0]) / len, ty: (b[1] - a[1]) / len, ok: rem <= avail };
+    }
+    rem -= avail; seg += dir; tt = dir > 0 ? 0 : 1;
+  }
+};
 cv.addEventListener('click', async ev => {
   if (!document.getElementById('aim').checked || !base.width) return;
+  const out = document.getElementById('aiOut');
   const rc = cv.getBoundingClientRect();
   const X = (ev.clientX - rc.left) * cv.width / rc.width, Y = (ev.clientY - rc.top) * cv.height / rc.height;
-  const S = 192, c = document.createElement('canvas'); c.width = S; c.height = S;
-  const g = c.getContext('2d');
-  g.drawImage(base, X - S / 2, Y - S / 2, S, S, 0, 0, S, S);
-  g.strokeStyle = '#ff0000'; g.lineWidth = 2; g.beginPath(); g.moveTo(S / 2 - 8, S / 2); g.lineTo(S / 2 + 8, S / 2); g.moveTo(S / 2, S / 2 - 8); g.lineTo(S / 2, S / 2 + 8); g.stroke();
   const lat = py2lat(org.y + Y), lng = px2lng(org.x + X), mp = mpp(lat);
+  // 클릭한 곳에서 가장 가까운 도로 선 찾기
+  let best = null;
+  for (const f of feats) for (const part of f.parts) {
+    const pts = part.map(p => [gx(p[0]) - org.x, gy(p[1]) - org.y]);
+    for (let k = 1; k < pts.length; k++) {
+      const ax = pts[k - 1][0], ay = pts[k - 1][1], dx = pts[k][0] - ax, dy = pts[k][1] - ay, L2 = dx * dx + dy * dy || 1e-9;
+      let t = ((X - ax) * dx + (Y - ay) * dy) / L2; t = Math.max(0, Math.min(1, t));
+      const d = Math.hypot(ax + t * dx - X, ay + t * dy - Y);
+      if (!best || d < best.d) best = { d, pts, k, t };
+    }
+  }
+  if (!best || best.d * mp > 12) { out.textContent = '클릭한 곳 12m 안에 도로 데이터 선이 없습니다'; return; }
+  // 사진 만들기: 위성 확대 + 하늘색 중심선 + 분홍 수직선 A~E(각 14m, 1m 눈금)
+  const S = 3, H = 112, W = 2 * H * S;
+  const c = document.createElement('canvas'); c.width = W; c.height = W;
+  const g = c.getContext('2d');
+  const ox = X - H, oy = Y - H;
+  g.drawImage(base, ox, oy, 2 * H, 2 * H, 0, 0, W, W);
+  const to = (x, y) => [(x - ox) * S, (y - oy) * S];
+  g.lineJoin = 'round'; g.strokeStyle = '#00e5ff'; g.lineWidth = 2; g.beginPath();
+  best.pts.forEach((q, i) => { const o = to(q[0], q[1]); i ? g.lineTo(o[0], o[1]) : g.moveTo(o[0], o[1]); }); g.stroke();
+  const per = 1 / mp; // 1m = per 픽셀(원본 기준)
+  g.font = 'bold 16px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  ['A', 'B', 'C', 'D', 'E'].forEach((ch, n) => {
+    const w = walkLine(best.pts, best.k, best.t, (n - 2) * 8 * per);
+    if (!w.ok) return;
+    const nx = -w.ty, ny = w.tx, o = to(w.x, w.y), h = 7 * per * S;
+    g.strokeStyle = '#ff4fa3'; g.lineWidth = 2; g.beginPath(); g.moveTo(o[0] - nx * h, o[1] - ny * h); g.lineTo(o[0] + nx * h, o[1] + ny * h); g.stroke();
+    g.lineWidth = 1.5; g.beginPath();
+    for (let m = -7; m <= 7; m++) { const u = m * per * S, tl = (m % 5 === 0 ? 7 : 4); g.moveTo(o[0] + nx * u - w.tx * tl, o[1] + ny * u - w.ty * tl); g.lineTo(o[0] + nx * u + w.tx * tl, o[1] + ny * u + w.ty * tl); }
+    g.stroke();
+    const lx = o[0] + nx * (h + 14), ly = o[1] + ny * (h + 14);
+    g.lineWidth = 3; g.strokeStyle = '#000'; g.strokeText(ch, lx, ly); g.fillStyle = '#fff'; g.fillText(ch, lx, ly);
+  });
+  const b64url = c.toDataURL('image/jpeg', 0.88), b64 = b64url.split(',')[1];
+  document.getElementById('aiImg').src = b64url;
   const name = document.getElementById('aiName').value.trim(), dw = parseFloat(document.getElementById('aiData').value), real = document.getElementById('aiReal').value.trim();
-  const out = document.getElementById('aiOut'); out.textContent = '판독 중... ' + lat.toFixed(5) + ', ' + lng.toFixed(5);
-  const b64 = c.toDataURL('image/jpeg', 0.88).split(',')[1];
+  out.textContent = '판독 중... ' + lat.toFixed(5) + ', ' + lng.toFixed(5);
   try {
-    const r = await fetch(WORKER, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ img: b64, mpp: mp, name, dataW: dw }) });
+    const r = await fetch(WORKER, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ img: b64, mpp: mp / S, name }) });
     const j = await r.json();
     if (!j.ok) { out.textContent = '실패: ' + (j.error || r.status) + (j.raw ? ' / ' + j.raw : ''); return; }
     const a = j.r;
-    aiLog.push([name || '-', lat.toFixed(5) + ',' + lng.toFixed(5), isFinite(dw) ? dw : '-', real || '-', a.width_m == null ? '읽기불가' : a.width_m, a.range ? a.range.join('~') : '-', a.surface, a.confidence, a.blockers, a.note].join(' | '));
-    out.textContent = '결과 ' + aiLog.length + ': 폭 ' + (a.width_m == null ? '읽기불가' : a.width_m + 'm') + (a.range ? ' (' + a.range.join('~') + 'm)' : '') + ' / ' + a.surface + ' / 확신 ' + a.confidence + '\n가린 것: ' + a.blockers + '\n근거: ' + a.note + '\n\n' + aiLog.join('\n');
+    const wtxt = a.width_m == null ? (a.surface === '비포장' ? '비포장' : a.surface === '선어긋남' ? '선 어긋남' : '확인 불가') : a.width_m + 'm' + (a.range ? ' (' + a.range.join('~') + 'm)' : '');
+    aiLog.push([name || '-', lat.toFixed(5) + ',' + lng.toFixed(5), isFinite(dw) ? dw : '-', real || '-', wtxt, a.surface, a.note, a.suspect ? '병목 의심' : '-'].join(' | '));
+    out.textContent = '결과 ' + aiLog.length + ': ' + wtxt + ' / ' + a.note + (a.suspect ? '\n병목 의심(미확정)' : '') + '\n\n' + aiLog.join('\n');
   } catch (e) { out.textContent = '요청 실패 (github.io 주소에서 열었는지, 워커 배포 여부 확인)'; }
 });
-document.getElementById('aiCopy').onclick = () => { navigator.clipboard.writeText('도로명 | 좌표 | 자료폭 | 실제폭 | AI폭 | 범위 | 노면 | 확신 | 가림 | 근거\n' + aiLog.join('\n')).then(() => msg('표를 복사했습니다'), () => msg('복사 실패')); };
+document.getElementById('aiCopy').onclick = () => { navigator.clipboard.writeText('도로명 | 좌표 | 자료폭 | 실제폭 | AI판독 | 노면 | 근거 | 병목\n' + aiLog.join('\n')).then(() => msg('표를 복사했습니다'), () => msg('복사 실패')); };
 document.getElementById('rtgo').onclick = setRoute;
 document.getElementById('save1').onclick = () => save(false);
 document.getElementById('save2').onclick = () => save(true);
