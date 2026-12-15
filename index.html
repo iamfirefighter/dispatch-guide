@@ -1110,6 +1110,32 @@
       });
       setTimeout(() => { if (map) map.relayout(); }, 150);
       infoWin = new UprightInfo();
+      // ---- 일출/일몰 (워커 /sun → 하루 한 번 저장, 실패하면 저장해 둔 지난 값, 그것도 없으면 18시~06시) ----
+      const kstNow = () => new Date(Date.now() + 9 * 3600000);
+      const kstDay = () => { const k = kstNow(); return k.getUTCFullYear() + String(k.getUTCMonth() + 1).padStart(2, '0') + String(k.getUTCDate()).padStart(2, '0'); };
+      const hm2min = (t) => (t && t.length === 4) ? Number(t.slice(0, 2)) * 60 + Number(t.slice(2)) : null;
+      const readSun = () => { try { return JSON.parse(localStorage.getItem('sun_v1') || 'null'); } catch (e) { return null; } };
+      window.loadSun = async () => {
+        const c = readSun();
+        if (c && c.date === kstDay()) return;
+        if (window._sunBusy) return;
+        window._sunBusy = true;
+        try {
+          const ct = map.getCenter();
+          const r = await fetch(ROUTE_API_BASE.replace(/\/route$/, '/sun') + '?lat=' + ct.getLat().toFixed(4) + '&lng=' + ct.getLng().toFixed(4));
+          const d = await r.json();
+          if (d && d.ok) {
+            try { localStorage.setItem('sun_v1', JSON.stringify({ date: kstDay(), cm: hm2min(d.civilm), ce: hm2min(d.civile), sr: hm2min(d.sunrise), ss: hm2min(d.sunset) })); } catch (e) {}
+          }
+        } catch (e) {} finally { window._sunBusy = false; }
+      };
+      window.isNightNow = () => {
+        const k = kstNow(); const m = k.getUTCHours() * 60 + k.getUTCMinutes();
+        const s = readSun();
+        const a = s && (s.cm != null ? s.cm : s.sr), e = s && (s.ce != null ? s.ce : s.ss);
+        if (a == null || e == null) return m >= 18 * 60 || m < 6 * 60;
+        return m < a || m >= e;
+      };
       const BADGE_HIDE_LEVEL = 2;   // 지도 확대 단계가 이 값 이하(많이 확대)면 마커 글씨 숨김
       const syncBadges = () => { const mp = document.getElementById('map'); if (mp && map) mp.classList.toggle('badge-off', map.getLevel() <= BADGE_HIDE_LEVEL); };
       kakao.maps.event.addListener(map, 'zoom_changed', syncBadges);
@@ -5303,7 +5329,8 @@
           renderRouteOnMap(data.path, hazards, !isReroute);
           if (first && !isReroute) routeStartUi();
 
-          const altTxt = destItem.altTime ? ' / 좁은 곳이 더 적은 경로로 안내' : '';
+          try { loadSun(); } catch (e) {}
+          const altTxt = (destItem.altTime ? ' / 좁은 곳이 더 적은 경로로 안내' : '') + (isNightNow() ? ' / 야간 기준' : '');
           const dbgTxt = destItem.hwLeg ? ' / 고속도로' + (destItem.hwNote ? ' / ' + destItem.hwNote : '') + String(destItem.dbgAB || '').split(' / ').filter(t => t && !/OSRM|램프|직행|경유|거절|실패/.test(t)).map(t => ' / ' + t).join('') + '<span class="hwWarn">' + HW_WARN.replace('\n', '<br>') + '</span>' : '';
           const distKm = (Number(data.distance || 0) / 1000).toFixed(1);
           const mins = Math.max(1, Math.round(Number(data.duration || 0) / 60));
@@ -6325,6 +6352,11 @@
         if (msg) { row('wxNow', '', msg); return; }
         row('wxNow', '🌡 실황:', now);
         if (fc) row('wxFc', '🕒 예보:', fc);
+        try {
+          const sd = JSON.parse(localStorage.getItem('sun_v1') || 'null');
+          const f = (m) => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+          if (sd && sd.sr != null && sd.ss != null) row('wxSun', '🌅 일출/일몰:', f(sd.sr) + ' / ' + f(sd.ss));
+        } catch (e) {}
       };
       put('기상청 실황 불러오는 중');
       try {
@@ -6337,6 +6369,7 @@
         const rn = (pty, rain) => (Number(pty) > 0 || (rain && rain !== '강수없음' && rain !== '0')) ? '강수 ' + rain : '강수 없음';
         const now = '풍속 ' + nz(d.wind) + 'm/s ' + dn(d.dir) + ' / ' + nz(d.temp) + '° / ' + rn(d.pty, d.rain) + ' / 습도 ' + d.hum + '%';
         const fc = (d.fc && d.fc.length) ? d.fc.map((f) => f.t.slice(0, 2) + '시 ' + nz(f.wind) + 'm/s ' + dn(f.dir) + ' ' + nz(f.temp) + '° ' + rn(f.pty, f.rain)).join('\n') : '';
+        try { await window.loadSun(); } catch (e) {}
         put('', now, fc);
       } catch (e) {
         put('기상청 실황을 불러오지 못했습니다');
