@@ -26,6 +26,7 @@
   <label><input type="checkbox" id="lb" checked> 이름/폭 글씨</label>
   <label><input type="checkbox" id="hy"> V월드 길/이름</label>
   <label><input type="checkbox" id="rtc" checked> 경로</label>
+  <label><input type="checkbox" id="bd"> 건물 윤곽(V월드)</label>
   <button id="save1">원본 저장</button>
   <button id="save2">겹침 저장</button>
 </div>
@@ -41,7 +42,7 @@ const Z = 19, T = 256, N = Math.pow(2, Z) * T;
 const DATA = 'chungnam/t_637_180.json';
 const cv = document.getElementById('cv'), cx = cv.getContext('2d');
 const base = document.createElement('canvas'), bx = base.getContext('2d');
-let org = { x: 0, y: 0 }, feats = [], route = [], hybOk = false;
+let org = { x: 0, y: 0 }, feats = [], route = [], hybOk = false, blds = [], bldOk = false;
 const hyb = document.createElement('canvas'), hx = hyb.getContext('2d');
 const msg = t => { document.getElementById('msg').textContent = t; };
 const gx = lng => (lng + 180) / 360 * N;
@@ -69,6 +70,14 @@ function draw() {
     const step = 10 / m;
     for (let x = 0; x < cv.width; x += step) { cx.beginPath(); cx.moveTo(x, 0); cx.lineTo(x, cv.height); cx.stroke(); }
     for (let y = 0; y < cv.height; y += step) { cx.beginPath(); cx.moveTo(0, y); cx.lineTo(cv.width, y); cx.stroke(); }
+  }
+  if (document.getElementById('bd').checked && bldOk) {
+    cx.lineWidth = 1.5; cx.strokeStyle = '#ff00ff'; cx.fillStyle = 'rgba(255,0,255,.18)';
+    for (const b of blds) {
+      cx.beginPath();
+      b.ring.forEach((q, i) => { const X = gx(q[0]) - org.x, Y = gy(q[1]) - org.y; if (i) cx.lineTo(X, Y); else cx.moveTo(X, Y); });
+      cx.closePath(); cx.fill(); cx.stroke();
+    }
   }
   if (document.getElementById('ov').checked) {
     const showLb = document.getElementById('lb').checked;
@@ -125,6 +134,28 @@ async function loadHybrid() {
   await Promise.all(jobs); hybOk = ok > 0;
   msg('길/이름 타일 ' + ok + '/' + (w * h) + '장');
 }
+const px2lng = px => px / N * 360 - 180;
+const py2lat = py => Math.atan(Math.sinh(Math.PI * (1 - 2 * py / N))) * 180 / Math.PI;
+async function loadBlds() {
+  const minx = px2lng(org.x), maxx = px2lng(org.x + base.width), maxy = py2lat(org.y), miny = py2lat(org.y + base.height);
+  blds = []; let page = 1, total = 0, pages = 1;
+  while (page <= pages && page <= 20) {
+    const ep = 'https://api.vworld.kr/req/data?service=data&request=GetFeature&data=LT_C_SPBD&geomFilter=BOX(' + [minx, miny, maxx, maxy].map(v => v.toFixed(6)).join(',') + ')&format=json&size=500&page=' + page + '&crs=EPSG:4326';
+    try {
+      const j = await (await fetch(PROXY + '?endpoint=' + encodeURIComponent(ep))).json();
+      const r = j.response;
+      if (!r || r.status !== 'OK') { msg('건물 윤곽 응답 오류: ' + (r && r.error ? JSON.stringify(r.error) : r && r.status)); break; }
+      total = +r.record.total; pages = +r.page.total;
+      for (const f of r.result.featureCollection.features) {
+        const g = f.geometry; if (!g) continue;
+        const polys = g.type === 'MultiPolygon' ? g.coordinates : [g.coordinates];
+        for (const poly of polys) blds.push({ ring: poly[0], fl: f.properties && f.properties.gro_flo_co, rd: f.properties && f.properties.rd_nm });
+      }
+    } catch (e) { msg('건물 윤곽을 못 받았습니다 (github.io 주소에서 열었는지 확인)'); break; }
+    page++;
+  }
+  bldOk = true; msg('건물 윤곽 ' + blds.length + '개 / 전체 ' + total + '개');
+}
 function setRoute() {
   try {
     const a = JSON.parse(document.getElementById('rt').value.trim());
@@ -138,7 +169,7 @@ async function run() {
   const y0 = +document.getElementById('y0').value, y1 = +document.getElementById('y1').value;
   const w = x1 - x0 + 1, h = y1 - y0 + 1;
   if (w < 1 || h < 1 || w * h > 36) { msg('타일은 36장 이하로 지정하세요'); return; }
-  base.width = w * T; base.height = h * T; org = { x: x0 * T, y: y0 * T }; hybOk = false;
+  base.width = w * T; base.height = h * T; org = { x: x0 * T, y: y0 * T }; hybOk = false; bldOk = false; blds = [];
   bx.fillStyle = '#cbd5e1'; bx.fillRect(0, 0, base.width, base.height);
   msg('위성 타일 ' + (w * h) + '장 받는 중...');
   let ok = 0;
@@ -162,6 +193,7 @@ function save(withOv) {
 document.getElementById('go').onclick = run;
 ['ov', 'gr', 'lb', 'rtc'].forEach(id => document.getElementById(id).onchange = () => base.width && draw());
 document.getElementById('hy').onchange = async () => { if (!base.width) return; if (document.getElementById('hy').checked && !hybOk) await loadHybrid(); draw(); };
+document.getElementById('bd').onchange = async () => { if (!base.width) return; if (document.getElementById('bd').checked && !bldOk) { msg('건물 윤곽 받는 중...'); await loadBlds(); } draw(); };
 document.getElementById('rtgo').onclick = setRoute;
 document.getElementById('save1').onclick = () => save(false);
 document.getElementById('save2').onclick = () => save(true);
