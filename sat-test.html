@@ -45,7 +45,6 @@
 <script>
 const PROXY = 'https://mxm4qpy3brd0bl1f.cx7.lambda-web.ap-northeast-2.on.aws/';
 const Z = 19, T = 256, N = Math.pow(2, Z) * T;
-const DATA = 'chungnam/t_637_180.json';
 const cv = document.getElementById('cv'), cx = cv.getContext('2d');
 const base = document.createElement('canvas'), bx = base.getContext('2d');
 let org = { x: 0, y: 0 }, feats = [], route = [], hybOk = false, blds = [], bldOk = false;
@@ -57,12 +56,23 @@ const mpp = lat => 156543.03392 * Math.cos(lat * Math.PI / 180) / Math.pow(2, Z)
 const tileUrl = (x, y) => PROXY + '?endpoint=' + encodeURIComponent('https://api.vworld.kr/req/wmts/1.0.0/{KEY}/Satellite/' + Z + '/' + y + '/' + x + '.jpeg');
 const loadImg = u => new Promise(res => { const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => res(im); im.onerror = () => res(null); im.src = u; });
 
+const REG_FILES = [['chungnam','t'],['chungbuk','cb'],['daejeon','dj'],['sejong','sj'],['jeonbuk','jb'],['gyeonggi','gg'],['gyeongbuk','gb'],['seoul','se'],['incheon','ic'],['daegu','dg'],['gangwon','gw'],['jeonnam','jn'],['gyeongnam','gn'],['busan','bs'],['ulsan','us'],['jeju','jj']];
+let loadedKeys = new Set();
 async function loadData() {
-  if (feats.length) return;
-  try {
-    const j = await (await fetch(DATA)).json();
-    feats = (j.f || []).map(f => ({ n: f.n, b: f.b, parts: (Array.isArray(f.c[0][0]) ? f.c : [f.c]) }));
-  } catch (e) { msg('도로 데이터를 못 불러왔습니다 / 위성만 표시합니다'); }
+  feats = []; loadedKeys = new Set();
+  const w = px2lng(org.x), e = px2lng(org.x + base.width), n = py2lat(org.y), s = py2lat(org.y + base.height);
+  const TL = 0.2, keys = [];
+  for (let ix = Math.floor(w / TL); ix <= Math.floor(e / TL); ix++) for (let iy = Math.floor(s / TL); iy <= Math.floor(n / TL); iy++) keys.push(ix + '_' + iy);
+  const jobs = [];
+  for (const k of keys) for (const [dir, pre] of REG_FILES) {
+    jobs.push(fetch(dir + '/' + pre + '_' + k + '.json').then(r => r.ok ? r.json() : null).catch(() => null).then(j => {
+      if (!j || !j.f) return;
+      loadedKeys.add(dir + ':' + k);
+      j.f.forEach(f => feats.push({ n: f.n, b: f.b, parts: (Array.isArray(f.c[0][0]) ? f.c : [f.c]) }));
+    }));
+  }
+  await Promise.all(jobs);
+  if (!feats.length) msg('이 위치의 도로 데이터가 없습니다 / 위성만 표시합니다');
 }
 
 function draw() {
