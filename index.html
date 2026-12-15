@@ -3599,6 +3599,9 @@
       const hazards = [];
 
       const hwMask = hwOnMask(points);   // 고속도로 위 구간은 옆길 폭 경고에서 제외
+      // 시험용 기록: 경로 근처 도로 조각별로 (먼 / 방향 / 통과) 횟수와 최소 거리·방향차를 모음. 콘솔에서 _roadDump() 로 확인
+      const dbgAgg = {};
+      const dbgNote = (sg, pt, why, d, al) => { const k = (sg.rn || '?') + '|' + sg.bt + '|' + (sg.featId || ''); const o = dbgAgg[k] || (dbgAgg[k] = { rn: sg.rn, bt: sg.bt, id: sg.featId, n: {}, d0: 999, a0: 999, from: Math.round(pt.cumDist), to: 0 }); o.n[why] = (o.n[why] || 0) + 1; if (d !== undefined && d < o.d0) o.d0 = +d.toFixed(1); if (al !== undefined && al < o.a0) o.a0 = Math.round(al); o.to = Math.round(pt.cumDist); };
       // 3단계 급코너 보정용: 경로선이 그 지점에서 실제로 얼마나 꺾이는지 (경로가 곧게 지나가면 옆길 각도만으로 급코너라고 하지 않음)
       const fineS3 = v ? interpolateRoutePoints(path, 3) : null;
       const routeTurnNear = (lat, lng) => {
@@ -3624,13 +3627,14 @@
 
           // 1) 실제 최적경로 선 위(4.5m 이내)인지 확인
           const d = segDist(sg, pt.lat, pt.lng, kx, ky);
-          if (d > ROUTE_ON_PATH_M) continue;
+          if (d > ROUTE_ON_PATH_M) { dbgNote(sg, pt, '먼', d); continue; }
 
           // 2) 최적경로 진행 방향과 도로 방향이 실제로 일치하는지 확인 (교차하는 옆길/골목 배제)
           const alignForward = angDiff(pt.dir, sg.dir12);
           const alignReverse = angDiff(pt.dir, sg.dir21);
           const minAlign = Math.min(alignForward, alignReverse);
-          if (minAlign > ROUTE_ALIGN_DEG) continue;
+          if (minAlign > ROUTE_ALIGN_DEG) { dbgNote(sg, pt, '방향', d, minAlign); continue; }
+          dbgNote(sg, pt, '통과', d, minAlign);
 
           const segKey = `${sg.featId || sg.rn || ''}_${sg.bt}_${Math.round(sg.x1 * 10000)}_${Math.round(sg.y1 * 10000)}`;
           if (!seenSeg.has(segKey)) {
@@ -3811,13 +3815,16 @@
         }
       }
       // 큰 길 위를 달리는데 좁은 길과 겹친 구간이 30m 미만이면 (옆길 합류 등) 경고에서 제외
+      const dbgRemoved = [], dbgMerged = merged.map(h => [h.rn, h.bt, h.distFromStart, h.lastDist]);
       for (let i = merged.length - 1; i >= 0; i--) {
         const h = merged[i];
         if ((h.lastDist - h.distFromStart) >= WIDEOVER_M) continue;
         const ky2 = 110540, kx2 = 111320 * Math.cos(toRad(h.lat));
         const onWide = nearbyWideSegs(h.lat, h.lng, ROUTE_ON_PATH_M + 4).some(w => segDist(w, h.lat, h.lng, kx2, ky2) <= ROUTE_ON_PATH_M);
-        if (onWide) merged.splice(i, 1);
+        if (onWide) { dbgRemoved.push([h.rn, h.bt, h.distFromStart, h.lastDist]); merged.splice(i, 1); }
       }
+      window._roadDbg = { seg: Object.values(dbgAgg), merged: dbgMerged, removed: dbgRemoved };
+      window._roadDump = () => { const r = window._roadDbg; if (!r) return '기록 없음'; return r.seg.filter(o => o.n['통과'] || o.d0 < 9).sort((a, b) => a.from - b.from).map(o => `${o.rn} ${o.bt}m id${o.id} ${o.from}~${o.to}m 통과${o.n['통과'] || 0} 먼${o.n['먼'] || 0} 방향${o.n['방향'] || 0} 최소거리${o.d0} 최소방향차${o.a0}`).join('\n') + '\n--합친 결과: ' + JSON.stringify(r.merged) + '\n--30m규칙 제외: ' + JSON.stringify(r.removed); };
       // 도로폭 마커는 좁은 구간 시작 50m 전 경로 위에 표시 (회전 마커는 정확한 위치 그대로)
       const ROAD_LEAD_M = 50;
       for (const h of merged) {
