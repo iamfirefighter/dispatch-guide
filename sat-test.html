@@ -34,6 +34,12 @@
   <textarea id="rt" rows="2" style="flex:1;min-width:240px" placeholder="앱 콘솔에서 복사한 경로 좌표를 붙여 넣으세요"></textarea>
   <button id="rtgo">경로 적용</button>
 </div>
+<div class="bar" style="padding:6px 8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+  <label><input type="checkbox" id="aim"> AI 폭 판독 모드 (지도 위 길을 누르세요)</label>
+  <input id="aiName" placeholder="도로명(선택)" size="12"><input id="aiData" placeholder="자료 폭 m" size="6"><input id="aiReal" placeholder="실제 폭 m(정답)" size="8">
+  <button id="aiCopy">결과 표 복사</button>
+</div>
+<div id="aiOut" style="padding:6px 8px;font:13px/1.5 sans-serif;white-space:pre-wrap"></div>
 <div id="msg">불러오기를 누르세요</div>
 <div id="wrap"><canvas id="cv"></canvas></div>
 <script>
@@ -194,6 +200,30 @@ document.getElementById('go').onclick = run;
 ['ov', 'gr', 'lb', 'rtc'].forEach(id => document.getElementById(id).onchange = () => base.width && draw());
 document.getElementById('hy').onchange = async () => { if (!base.width) return; if (document.getElementById('hy').checked && !hybOk) await loadHybrid(); draw(); };
 document.getElementById('bd').onchange = async () => { if (!base.width) return; if (document.getElementById('bd').checked && !bldOk) { msg('건물 윤곽 받는 중...'); await loadBlds(); } draw(); };
+const WORKER = 'https://still-waterfall-74f1.misty-mode-cd77.workers.dev/sat-width';
+const aiLog = [];
+cv.addEventListener('click', async ev => {
+  if (!document.getElementById('aim').checked || !base.width) return;
+  const rc = cv.getBoundingClientRect();
+  const X = (ev.clientX - rc.left) * cv.width / rc.width, Y = (ev.clientY - rc.top) * cv.height / rc.height;
+  const S = 192, c = document.createElement('canvas'); c.width = S; c.height = S;
+  const g = c.getContext('2d');
+  g.drawImage(base, X - S / 2, Y - S / 2, S, S, 0, 0, S, S);
+  g.strokeStyle = '#ff0000'; g.lineWidth = 2; g.beginPath(); g.moveTo(S / 2 - 8, S / 2); g.lineTo(S / 2 + 8, S / 2); g.moveTo(S / 2, S / 2 - 8); g.lineTo(S / 2, S / 2 + 8); g.stroke();
+  const lat = py2lat(org.y + Y), lng = px2lng(org.x + X), mp = mpp(lat);
+  const name = document.getElementById('aiName').value.trim(), dw = parseFloat(document.getElementById('aiData').value), real = document.getElementById('aiReal').value.trim();
+  const out = document.getElementById('aiOut'); out.textContent = '판독 중... ' + lat.toFixed(5) + ', ' + lng.toFixed(5);
+  const b64 = c.toDataURL('image/jpeg', 0.88).split(',')[1];
+  try {
+    const r = await fetch(WORKER, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ img: b64, mpp: mp, name, dataW: dw }) });
+    const j = await r.json();
+    if (!j.ok) { out.textContent = '실패: ' + (j.error || r.status) + (j.raw ? ' / ' + j.raw : ''); return; }
+    const a = j.r;
+    aiLog.push([name || '-', lat.toFixed(5) + ',' + lng.toFixed(5), isFinite(dw) ? dw : '-', real || '-', a.width_m == null ? '읽기불가' : a.width_m, a.range ? a.range.join('~') : '-', a.surface, a.confidence, a.blockers, a.note].join(' | '));
+    out.textContent = '결과 ' + aiLog.length + ': 폭 ' + (a.width_m == null ? '읽기불가' : a.width_m + 'm') + (a.range ? ' (' + a.range.join('~') + 'm)' : '') + ' / ' + a.surface + ' / 확신 ' + a.confidence + '\n가린 것: ' + a.blockers + '\n근거: ' + a.note + '\n\n' + aiLog.join('\n');
+  } catch (e) { out.textContent = '요청 실패 (github.io 주소에서 열었는지, 워커 배포 여부 확인)'; }
+});
+document.getElementById('aiCopy').onclick = () => { navigator.clipboard.writeText('도로명 | 좌표 | 자료폭 | 실제폭 | AI폭 | 범위 | 노면 | 확신 | 가림 | 근거\n' + aiLog.join('\n')).then(() => msg('표를 복사했습니다'), () => msg('복사 실패')); };
 document.getElementById('rtgo').onclick = setRoute;
 document.getElementById('save1').onclick = () => save(false);
 document.getElementById('save2').onclick = () => save(true);
