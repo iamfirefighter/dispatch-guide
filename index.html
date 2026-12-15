@@ -4081,6 +4081,8 @@
       return sc;
     }
     function detourGrade(sc) { return sc >= 8 ? '높음' : sc >= 3 ? '보통' : '낮음'; }
+    // 지도 위 경로 칩용 4단계 등급 (매우 높음 20점 이상)
+    function chipGrade(sc) { return sc >= 20 ? '매우 높음' : detourGrade(sc); }
     // ===== 농로(임도 포함) / 비포장 자료 (OpenStreetMap, osm/o_{격자}.json) =====
     //  자료가 없는 격자는 "모름"으로 보고 제외하지 않음 (실패해도 우회 판단은 계속)
     let osmIdx = null;
@@ -4734,7 +4736,8 @@
       const r = distToPath(lat, lng, activeRouteData.path);
       const off = r.d >= 45 || (r.d >= 30 && spd >= MOVING_MS && curHeading !== null && r.h !== null && angDiff(curHeading, r.h) >= 50);
       if (off) { if (!offSince) offSince = now; } else offSince = 0;
-      if (offSince && now - offSince >= 2500 && now - lastReroute >= 12000 && !rerouting) {
+      const stoppedNow = typeof spd === 'number' && spd < MOVING_MS;   // 멈춰 있으면 재탐색 안 함 (로드뷰 보며 경로 비교 중에 바뀌는 것 방지)
+      if (offSince && !stoppedNow && now - offSince >= 2500 && now - lastReroute >= 12000 && !rerouting) {
         lastReroute = now; rerouting = true;
         setBanner('warn', '경로를 벗어났습니다', '현재 위치에서 재탐색합니다', true);
         runRouteGuidance(activeRouteDest, true).finally(() => { rerouting = false; offSince = 0; });
@@ -4820,7 +4823,7 @@
       if (!isReroute) { if (window.cctvSearched) window.cctvSearched = false; else if (typeof cctvShow === 'function') cctvShow(destItem.y, destItem.x); }
 
       if (!isReroute) destItem.altTime = false;
-      if (!isReroute) { window._rgRun = (window._rgRun || 0) + 1; try { clearDetour(); const ob = document.getElementById('routeDetourBar'); if (ob) ob.remove(); } catch (e) {} }   // 새 목적지: 이전 우회 버튼/검색 결과 정리
+      { window._rgRun = (window._rgRun || 0) + 1; try { clearDetour(); const ob = document.getElementById('routeDetourBar'); if (ob) ob.remove(); } catch (e) {} }   // 새 목적지: 이전 우회 버튼/검색 결과 정리
       const myRun = window._rgRun || 0;
       let originLat, originLng;
       if (testOrigin) {
@@ -5304,7 +5307,7 @@
           if (onClick) { el.addEventListener('click', e => { e.stopPropagation(); onClick(); }); el.addEventListener('touchstart', e => e.stopPropagation(), { passive: true }); }
           altChips.push(new kakao.maps.CustomOverlay({ map, position: new kakao.maps.LatLng(pt.lat, pt.lng), content: el, yAnchor: 0.5, zIndex: 20 }));
         };
-        const altTxt = x => Math.max(1, Math.round(Number(x.d.duration || 0) / 60)) + '분 / ' + (Number(x.d.distance || 0) / 1000).toFixed(1) + 'km';
+        const altTxt = x => (x.sc != null ? '위험 ' + chipGrade(x.sc) + '(' + Math.round(x.sc) + ') / ' : '') + Math.max(1, Math.round(Number(x.d.duration || 0) / 60)) + '분 / ' + (Number(x.d.distance || 0) / 1000).toFixed(1) + 'km';
         const drawAlt = () => {
           clearAlt();
           if (!altRef || !map) return;
@@ -5350,7 +5353,7 @@
               true
             );
           }
-          if (!isReroute && !destItem.hwLeg && !detourDone) { detourDone = true; findDetour({ onBest: b => { if (myRun !== window._rgRun) return; detourBest = b; drawDetourBar(); }, onRef: r => { if (myRun !== window._rgRun) return; altRef = r ? { cur: { name: '카카오', d: data }, alt: { name: '티맵', d: r.d } } : null; drawAlt(); }, oLat: Number(originLat), oLng: Number(originLng), dLat: Number(destItem.y), dLng: Number(destItem.x), path: kakaoPath, duration: Number(data.duration || 0), distance: Number(data.distance || 0), hazards }); }
+          if (!destItem.hwLeg && !detourDone) { detourDone = true; findDetour({ onBest: b => { if (myRun !== window._rgRun) return; detourBest = b; drawDetourBar(); }, onRef: r => { if (myRun !== window._rgRun) return; altRef = r ? { cur: { name: '카카오', d: data, sc: detourScore(hazards) }, alt: { name: '티맵', d: r.d, sc: detourScore(r.hz || []) } } : null; drawAlt(); }, oLat: Number(originLat), oLng: Number(originLng), dLat: Number(destItem.y), dLng: Number(destItem.x), path: kakaoPath, duration: Number(data.duration || 0), distance: Number(data.distance || 0), hazards }); }
         };
         const clearChoice = () => {
           (window._rcPolys || []).forEach(p => p.setMap(null));
