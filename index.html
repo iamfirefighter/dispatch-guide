@@ -3974,7 +3974,7 @@
             return;
           }
           const html =
-            `<div style="padding:8px 10px;font-size:12px;line-height:1.5;white-space:nowrap;">` +
+            `<div style="width:260px;box-sizing:border-box;padding:8px 44px 8px 10px;font-size:12px;line-height:1.5;white-space:normal;word-break:keep-all;">` +
             `<b style="font-size:14px;">${hz.title}</b><br>` +
             (hz.sub ? `${hz.sub}<br>` : `출발 기준 약 ${(hz.distFromStart / 1000).toFixed(1)}km / ${hz.rn}<br>`) +
             `<div style="margin-top:4px;color:#64748b;font-size:11px;">※ 공공데이터 기준, 실제와 다를 수 있음</div></div>`;
