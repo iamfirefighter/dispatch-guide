@@ -3419,7 +3419,7 @@
       activeRouteData = null;
       try { clearDetour(); } catch (e) {}
       try { if (window._altClear) window._altClear(); } catch (e) {}
-      try { ['routeOptBar', 'routeChoiceBar', 'routeWarnBar', 'routeDetourBar'].forEach(id => { const ob = document.getElementById(id); if (ob) ob.remove(); }); (window._rcPolys || []).forEach(p => p.setMap(null)); window._rcPolys = []; } catch (e) {}
+      try { ['routeOptBar', 'routeChoiceBar', 'routeWarnBar', 'routeDetourBar', 'routeAltBar'].forEach(id => { const ob = document.getElementById(id); if (ob) ob.remove(); }); (window._rcPolys || []).forEach(p => p.setMap(null)); window._rcPolys = []; } catch (e) {}
       activeRouteHazards = [];
       syncCautionBtn();
     }
@@ -4414,9 +4414,9 @@
       }
       detourHtml = `<div class="sbox ${cls}" data-detour="1"><div>${line}</div><small>${sub}</small></div>`;
       if (sumPanel && sumPanel.classList.contains('show')) { sumPanel.insertAdjacentHTML('beforeend', detourHtml); clearTimeout(sumTimer); sumTimer = setTimeout(closeSummaryList, 10000); }   // 열려 있으면 10초 더 보여 줌
-      const tmapBest = !!(best && best.w && best.w.tmap && o.onRef);   // 추천이 티맵 경로면 버튼 대신 지도에 카카오/티맵 두 경로와 점수를 같이 보여 줌
-      if (o.onBest) o.onBest(tmapBest ? null : best);
-      if (o.onRef) o.onRef(tmapBest ? { d: best.d, hz: best.hz } : (best ? null : tref));   // 추천이 경유지 우회면 버튼, 아니면 카카오와 다른 티맵 경로를 같이 보여 줌
+      const twoWay = !!(best && o.onRef);   // 추천이 있으면 (티맵 경로든 경유지 우회든) 왼쪽 위 버튼 두 개와 지도에 두 경로 / 점수를 같이 보여 줌
+      if (o.onBest) o.onBest(twoWay ? null : best);
+      if (o.onRef) o.onRef(twoWay ? { d: best.d, hz: best.hz, name: best.w && best.w.tmap ? '티맵' : '우회 경로' } : (best ? null : tref));   // 추천이 없으면 카카오와 다른 티맵 경로만 같이 보여 줌
     }
     function sumBearing(h) {
       const p = activeRouteData && activeRouteData.path;
@@ -4863,7 +4863,7 @@
       if (!isReroute) { if (window.cctvSearched) window.cctvSearched = false; else if (typeof cctvShow === 'function') cctvShow(destItem.y, destItem.x); }
 
       if (!isReroute) destItem.altTime = false;
-      { window._rgRun = (window._rgRun || 0) + 1; try { clearDetour(); const ob = document.getElementById('routeDetourBar'); if (ob) ob.remove(); } catch (e) {} }   // 새 목적지: 이전 우회 버튼/검색 결과 정리
+      { window._rgRun = (window._rgRun || 0) + 1; try { clearDetour(); const ob = document.getElementById('routeDetourBar'); if (ob) ob.remove(); const ab2 = document.getElementById('routeAltBar'); if (ab2) ab2.remove(); if (window._altClear) window._altClear(); } catch (e) {} }   // 새 목적지: 이전 우회 버튼/검색 결과 정리
       const myRun = window._rgRun || 0;
       let originLat, originLng;
       if (testOrigin) {
@@ -5336,7 +5336,7 @@
         let detourSw = false, detourDone = false, detourBest = null, detourOrig = null;
         let altRef = null, altPoly = null, altChips = [];
         if (window._altClear) { try { window._altClear(); } catch (e) {} }
-        const clearAlt = () => { if (altPoly) { altPoly.setMap(null); altPoly = null; } altChips.forEach(c => c.setMap(null)); altChips = []; };
+        const clearAlt = () => { if (altPoly) { altPoly.setMap(null); altPoly = null; } altChips.forEach(c => c.setMap(null)); altChips = []; const ab = document.getElementById('routeAltBar'); if (ab) ab.remove(); };
         window._altClear = clearAlt;
         const altPt = (path, other) => { let b = null, bd = -1; const st = Math.max(1, Math.floor(path.length / 60)); for (let i = 0; i < path.length; i += st) { const dd = distToPath(path[i].lat, path[i].lng, other).d; if (dd > bd) { bd = dd; b = path[i]; } } return b; };
         const altChip = (pt, html, color, onClick) => {
@@ -5348,18 +5348,33 @@
           altChips.push(new kakao.maps.CustomOverlay({ map, position: new kakao.maps.LatLng(pt.lat, pt.lng), content: el, yAnchor: 0.5, zIndex: 20 }));
         };
         const altTxt = x => (x.sc != null ? '위험 ' + chipGrade(x.sc) + '(' + Math.round(x.sc) + ') / ' : '') + Math.max(1, Math.round(Number(x.d.duration || 0) / 60)) + '분 / ' + (Number(x.d.distance || 0) / 1000).toFixed(1) + 'km';
+        const swapAlt = async () => {
+          const t = altRef.cur; altRef.cur = altRef.alt; altRef.alt = t;
+          data = altRef.cur.d; kakaoPath = data.path;
+          await present(false);
+          drawAlt();
+        };
         const drawAlt = () => {
           clearAlt();
           if (!altRef || !map) return;
           const cur = altRef.cur, alt = altRef.alt;
           altPoly = new kakao.maps.Polyline({ map, path: alt.d.path.map(q => new kakao.maps.LatLng(q.lat, q.lng)), strokeWeight: 5, strokeColor: '#f97316', strokeOpacity: 0.95, strokeStyle: 'shortdash', zIndex: 7 });
           altChip(altPt(cur.d.path, alt.d.path), '<b>' + cur.name + ' / 안내 중</b><br>' + altTxt(cur), '#2563eb', null);
-          altChip(altPt(alt.d.path, cur.d.path), '<b>' + alt.name + '</b> / 누르면 변경<br>' + altTxt(alt), '#f97316', async () => {
-            const t = altRef.cur; altRef.cur = altRef.alt; altRef.alt = t;
-            data = altRef.cur.d; kakaoPath = data.path;
-            await present(false);
-            drawAlt();
-          });
+          altChip(altPt(alt.d.path, cur.d.path), '<b>' + alt.name + '</b> / 누르면 변경<br>' + altTxt(alt), '#f97316', swapAlt);
+          if (!(destItem.opts && destItem.opts.length > 1)) {   // 고속도로 경로 선택 때는 그쪽 버튼만 씀
+            const bar = document.createElement('div');
+            bar.id = 'routeAltBar';
+            bar.style.cssText = 'position:fixed;left:8px;box-sizing:border-box;top:calc(env(safe-area-inset-top,0px) + var(--lt,158px));z-index:1050;display:flex;flex-direction:column;gap:6px;';
+            const mk = (x, active) => {
+              const b = document.createElement('button');
+              b.style.cssText = 'min-width:0;white-space:nowrap;border-radius:12px;padding:6px 10px;font:12px/1.35 sans-serif;text-align:left;box-shadow:0 2px 6px rgba(0,0,0,.3);background:#fff;color:#0f172a;border:' + (active ? '2px solid #2563eb' : '1px solid #94a3b8') + ';';
+              b.innerHTML = '<b style="font-size:13px;">' + x.name + (active ? ' / 안내 중' : '') + '</b><br>' + altTxt(x);
+              if (!active) b.onclick = swapAlt;
+              return b;
+            };
+            bar.appendChild(mk(cur, true)); bar.appendChild(mk(alt, false));
+            document.body.appendChild(bar);
+          }
         };
         const present = async (first) => {
           await ensureTilesForPath(kakaoPath);
@@ -5393,7 +5408,7 @@
               true
             );
           }
-          if (!destItem.hwLeg && !detourDone) { detourDone = true; findDetour({ onBest: b => { if (myRun !== window._rgRun) return; detourBest = b; drawDetourBar(); }, onRef: r => { if (myRun !== window._rgRun) return; altRef = r ? { cur: { name: '카카오', d: data, sc: detourScore(hazards) }, alt: { name: '티맵', d: r.d, sc: detourScore(r.hz || []) } } : null; drawAlt(); }, oLat: Number(originLat), oLng: Number(originLng), dLat: Number(destItem.y), dLng: Number(destItem.x), path: kakaoPath, duration: Number(data.duration || 0), distance: Number(data.distance || 0), hazards }); }
+          if (!destItem.hwLeg && !detourDone) { detourDone = true; findDetour({ onBest: b => { if (myRun !== window._rgRun) return; detourBest = b; drawDetourBar(); }, onRef: r => { if (myRun !== window._rgRun) return; altRef = r ? { cur: { name: (r.name || '티맵') === '티맵' ? '카카오' : '원래 경로', d: data, sc: detourScore(hazards) }, alt: { name: r.name || '티맵', d: r.d, sc: detourScore(r.hz || []) } } : null; drawAlt(); }, oLat: Number(originLat), oLng: Number(originLng), dLat: Number(destItem.y), dLng: Number(destItem.x), path: kakaoPath, duration: Number(data.duration || 0), distance: Number(data.distance || 0), hazards }); }
         };
         const clearChoice = () => {
           (window._rcPolys || []).forEach(p => p.setMap(null));
