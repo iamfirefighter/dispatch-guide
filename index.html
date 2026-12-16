@@ -4912,8 +4912,8 @@
     }
     (function () {
       const el = document.getElementById('map');
-      let tm = null, sx = 0, sy = 0;
-      const stop = () => { if (tm) { clearTimeout(tm); tm = null; } };
+      let tm = null, sx = 0, sy = 0, touchAt = 0;
+      const stop = () => { touchAt = Date.now(); if (tm) { clearTimeout(tm); tm = null; } };
       el.addEventListener('touchstart', e => {
         stop();
         if (e.touches.length !== 1) return;
@@ -4934,6 +4934,7 @@
       // 컴퓨터: 지도에서 마우스 오른쪽 클릭으로 임시 출발지 지정
       el.addEventListener('contextmenu', e => {
         e.preventDefault();
+        if (e.pointerType === 'touch' || Date.now() - touchAt < 1500) return;   // 손가락 길게 누르기는 위 타이머가 이미 처리함 (두 번 뜨는 것 방지)
         try {
           const r = el.getBoundingClientRect();
           const ll = map.getProjection().coordsFromContainerPoint(new kakao.maps.Point(e.clientX - r.left, e.clientY - r.top));
@@ -5421,8 +5422,8 @@
         }
         let detourSw = false, detourDone = false, detourBest = null, detourOrig = null;
         let altRef = null, altPoly = null, altChips = [];
-        let pendingAlert = null;
-        const flushAlert = () => { const f = pendingAlert; pendingAlert = null; if (f) f(); };
+        let pendingAlert = null, pendingShow = null;
+        const flushAlert = () => { const g = pendingShow, f = pendingAlert; pendingShow = null; pendingAlert = null; if (myRun !== window._rgRun) return; if (g) g(); if (f) f(); };
         if (window._altClear) { try { window._altClear(); } catch (e) {} }
         const clearAlt = () => { if (altPoly) { altPoly.setMap(null); altPoly = null; } altChips.forEach(c => c.setMap(null)); altChips = []; const ab = document.getElementById('routeAltBar'); if (ab) ab.remove(); };
         window._altClear = clearAlt;
@@ -5471,7 +5472,9 @@
 
           const hazards = hwHazFilter(analyzeRouteBottlenecks(kakaoPath), destItem);
           window._cornerMain = (window._cornerDbg || []).slice();   // 시험용: 지금 본선 경로의 꺾임 판정 기록
-          renderRouteOnMap(data.path, hazards, !isReroute);
+          const hold = first && !isReroute && !destItem.hwLeg && !detourDone && detourScore(hazards) >= 3;   // 위험 점수가 높으면 우회 비교가 끝난 뒤에 한 경로만 보여 줌
+          const drawNow = () => renderRouteOnMap(data.path, hazards, !isReroute);
+          if (hold) { pendingShow = drawNow; setBanner('caution', '경로 비교 중', destItem.name, true); } else drawNow();
           if (first && !isReroute) routeStartUi();
 
           try { loadSun(); } catch (e) {}
@@ -5483,21 +5486,22 @@
 
           if (top && (top.cls === 'danger' || top.cls === 'warn')) {
             const sub = `${destItem.name} / ${distKm}km / 약 ${mins}분 / 주의 구간 ${hazards.length}곳${selectedVehicleKey ? '' : ' / 최대 차량 기준'}${altTxt}${dbgTxt}`;
-            setBanner(top.cls, top.title, sub, true);
+            const showTop = () => { setBanner(top.cls, top.title, sub, true); if (!isReroute && canShowSummary(destItem)) showSummaryList(hazards); };
             clearDetour();
-            if (!isReroute && canShowSummary(destItem)) showSummaryList(hazards);
-            const fireAlert = () => onAlertTrigger(top.cls, top.title, `route_${top.rn}_${top.distFromStart}`);
+            if (hold) { const prev = pendingShow; pendingShow = () => { prev(); showTop(); }; } else showTop();
+            const fireAlert = () => { if (!isReroute) { if (window._alertRun === myRun) return; window._alertRun = myRun; } onAlertTrigger(top.cls, top.title, `route_${top.rn}_${top.distFromStart}`); };   // 한 번 울렸으면 같은 검색 안에서는 다시 울리지 않음
             if (first && !isReroute && !destItem.hwLeg && !detourDone) { const rn0 = window._rgRun; pendingAlert = () => { if (rn0 === window._rgRun) fireAlert(); }; }   // 우회 검색이 끝날 때까지 첫 알림을 미룸 (우회가 기본이 되면 그 경로 기준으로 한 번만 울림)
             else fireAlert();
           } else {
-            setBanner(
+            const showCaut = () => setBanner(
               'caution',
               `출동경로 / ${distKm}km / 약 ${mins}분`,
               `${destItem.name} / 경로 위 주의 구간 ${hazards.length}곳 표시됨${altTxt}${dbgTxt}`,
               true
             );
+            if (hold) { const prev = pendingShow; pendingShow = () => { prev(); showCaut(); }; } else showCaut();
           }
-          if (!destItem.hwLeg && !detourDone) { detourDone = true; findDetour({ onBest: b => { if (myRun !== window._rgRun) return; detourBest = b; drawDetourBar(); }, onRef: r => { if (myRun !== window._rgRun) return; altRef = r ? { cur: { name: (r.name || '티맵') === '티맵' ? '카카오' : '원래 경로', d: data, sc: detourScore(hazards) }, alt: { name: r.name || '티맵', d: r.d, sc: detourScore(r.hz || []) } } : null; if (r && r.rec) { pendingAlert = null; swapAlt(); } else { drawAlt(); flushAlert(); } }, oLat: Number(originLat), oLng: Number(originLng), dLat: Number(destItem.y), dLng: Number(destItem.x), path: kakaoPath, duration: Number(data.duration || 0), distance: Number(data.distance || 0), hazards }).catch(() => {}).then(flushAlert); setTimeout(flushAlert, 8000); }
+          if (!destItem.hwLeg && !detourDone) { detourDone = true; findDetour({ onBest: b => { if (myRun !== window._rgRun) return; detourBest = b; drawDetourBar(); }, onRef: r => { if (myRun !== window._rgRun) return; altRef = r ? { cur: { name: (r.name || '티맵') === '티맵' ? '카카오' : '원래 경로', d: data, sc: detourScore(hazards) }, alt: { name: r.name || '티맵', d: r.d, sc: detourScore(r.hz || []) } } : null; if (r && r.rec) { pendingAlert = null; pendingShow = null; swapAlt(); } else { drawAlt(); flushAlert(); } }, oLat: Number(originLat), oLng: Number(originLng), dLat: Number(destItem.y), dLng: Number(destItem.x), path: kakaoPath, duration: Number(data.duration || 0), distance: Number(data.distance || 0), hazards }).catch(() => {}).then(flushAlert); setTimeout(flushAlert, 15000); }
         };
         const clearChoice = () => {
           (window._rcPolys || []).forEach(p => p.setMap(null));
