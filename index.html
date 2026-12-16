@@ -176,6 +176,11 @@
     #speedBadge small { display: block; font-size: 12px; font-weight: 400; opacity: .85; margin-top: 1px; }
     #searchRow #q { grid-column: span 3; min-width: 0; width: 100%; box-sizing: border-box; font-size: 16px; padding: 0 10px; height: 40px; border: 1px solid #cbd5e1; border-radius: 8px; }
     #searchRow #searchBtn { font-size: 14px; }
+    #searchRow #micBtn { display: none; font-size: 18px; }
+    #searchRow.hasMic { grid-template-columns: 5fr 1fr 2fr; }
+    #searchRow.hasMic #q { grid-column: auto; }
+    #searchRow.hasMic #micBtn { display: block; }
+    #searchRow #micBtn.on { background: #dc2626; color: #fff; }
     #results {
       position: absolute; left: 0; right: 0; bottom: 100%; max-height: 40vh; overflow: auto;
       background: #fff; box-shadow: 0 -2px 8px rgba(0,0,0,.25); display: none;
@@ -644,6 +649,7 @@
     <div id="results" role="listbox" aria-label="검색 결과 목록"></div>
     <div id="searchRow" class="brow">
       <input id="q" type="search" aria-label="주소 또는 장소 검색" placeholder="주소 또는 장소 검색 (예: 금산군청)" />
+      <button id="micBtn" type="button" aria-label="음성으로 주소 검색">🎤</button>
       <button id="searchBtn" type="button" aria-label="검색 실행">검색</button>
     </div>
     <div id="vehRow">
@@ -6402,6 +6408,54 @@
     })();
 
     document.getElementById('searchBtn').onclick = runSearch;
+
+    // ===== 음성으로 주소 검색 (브라우저 음성 인식, 한국어) =====
+    function voiceNormalize(raw) {
+      const D = { 공: 0, 영: 0, 일: 1, 이: 2, 삼: 3, 사: 4, 오: 5, 육: 6, 칠: 7, 팔: 8, 구: 9 };
+      const isDig = s => /^[공영일이삼사오육칠팔구]+$/.test(s);
+      const isBig = s => /^[일이삼사오육칠팔구백십]+$/.test(s) && /[백십]/.test(s);
+      const big = s => { let n = 0, cur = null; for (const ch of s) { if (ch === '백') { n += (cur === null ? 1 : cur) * 100; cur = null; } else if (ch === '십') { n += (cur === null ? 1 : cur) * 10; cur = null; } else cur = D[ch]; } return String(n + (cur === null ? 0 : cur)); };
+      const toks = String(raw || '').replace(/[.,!?]+$/g, '').replace(/번지/g, ' ').replace(/([공영일이삼사오육칠팔구백십\d]+)\s*다시\s*([공영일이삼사오육칠팔구백십\d]+)/g, '$1 다시 $2').trim().split(/\s+/).filter(Boolean);
+      const num = t => /^\d+$/.test(t);
+      const out = [];
+      toks.forEach((t, i) => {
+        const prev = out[out.length - 1];
+        const afterLink = i > 0 && /^(다시|에|의)$/.test(toks[i - 1]);
+        if (i > 0 && isBig(t)) out.push(big(t));
+        else if (i > 0 && isDig(t) && (t.length >= 2 || afterLink || (prev && num(prev)))) out.push([...t].map(c => D[c]).join(''));
+        else out.push(t);
+      });
+      const res = [];
+      for (let i = 0; i < out.length; i++) {
+        const t = out[i];
+        if (/^(다시|에|의)$/.test(t) && res.length && num(res[res.length - 1].replace(/-/g, '')) && i + 1 < out.length && num(out[i + 1])) { res[res.length - 1] += '-' + out[i + 1]; i++; continue; }
+        res.push(t);
+      }
+      return res.join(' ');
+    }
+    (function () {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      const btn = document.getElementById('micBtn'), row = document.getElementById('searchRow'), q = document.getElementById('q');
+      if (!SR || !btn || !row) return;
+      row.classList.add('hasMic');
+      const ph0 = q.placeholder;
+      let rec = null, listening = false, msg = '';
+      btn.onclick = () => {
+        if (listening && rec) { try { rec.stop(); } catch (e) {} return; }
+        msg = '';
+        rec = new SR(); rec.lang = 'ko-KR'; rec.interimResults = false; rec.maxAlternatives = 1; rec.continuous = false;
+        rec.onstart = () => { listening = true; btn.classList.add('on'); q.placeholder = '듣는 중 / 주소나 장소를 말씀하세요'; };
+        rec.onresult = e => {
+          const t = e.results[0] && e.results[0][0] ? e.results[0][0].transcript : '';
+          if (!t) return;
+          q.value = voiceNormalize(t);
+          runSearch();
+        };
+        rec.onerror = e => { msg = e.error === 'not-allowed' || e.error === 'service-not-allowed' ? '마이크 권한을 허용해 주세요' : (e.error === 'no-speech' ? '소리가 들리지 않았습니다' : '음성 인식 실패 / 다시 눌러 주세요'); };
+        rec.onend = () => { listening = false; btn.classList.remove('on'); q.placeholder = msg || ph0; if (msg) setTimeout(() => { q.placeholder = ph0; }, 3000); };
+        try { rec.start(); } catch (e) { listening = false; }
+      };
+    })();
     document.getElementById('q').addEventListener('keydown', e => { if (e.key === 'Enter') runSearch(); });
     // 검색창 밖(지도·확대 버튼·아래 버튼 등)을 터치하면 키보드를 내림
     document.addEventListener('touchstart', e => {
