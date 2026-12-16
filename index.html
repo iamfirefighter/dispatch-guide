@@ -5452,16 +5452,17 @@
           if (!(destItem.opts && destItem.opts.length > 1)) {   // 고속도로 경로 선택 때는 그쪽 버튼만 씀
             const bar = document.createElement('div');
             bar.id = 'routeAltBar';
-            bar.style.cssText = 'position:fixed;left:8px;box-sizing:border-box;top:calc(env(safe-area-inset-top,0px) + var(--lt,158px));z-index:1050;display:flex;flex-direction:column;gap:6px;';
+            bar.style.cssText = 'position:fixed;left:8px;box-sizing:border-box;top:calc(env(safe-area-inset-top,0px) + var(--lt,158px));z-index:1050;display:flex;flex-direction:column;gap:4px;';
             const mk = (x, active) => {
               const b = document.createElement('button');
-              b.style.cssText = 'min-width:0;white-space:nowrap;border-radius:12px;padding:6px 10px;font:12px/1.35 sans-serif;text-align:left;box-shadow:0 2px 6px rgba(0,0,0,.3);background:#fff;color:#0f172a;border:' + (active ? '2px solid #2563eb' : '2px solid #f97316') + ';';
-              b.innerHTML = '<b style="font-size:13px;">' + x.name + (active ? ' / 안내 중' : '') + '</b><br>' + altTxt(x);
+              b.style.cssText = 'min-width:0;white-space:nowrap;border-radius:10px;padding:4px 8px;font:10.5px/1.3 sans-serif;text-align:left;box-shadow:0 2px 6px rgba(0,0,0,.25);background:rgba(255,255,255,.8);color:#0f172a;border:' + (active ? '2px solid #2563eb' : '2px solid #f97316') + ';';
+              b.innerHTML = '<b style="font-size:11.5px;">' + x.name + (active ? ' / 안내 중' : '') + '</b><br>' + altTxt(x);
               if (!active) b.onclick = swapAlt;
               return b;
             };
             bar.appendChild(mk(cur, true)); bar.appendChild(mk(alt, false));
             document.body.appendChild(bar);
+            if (window.altPlaceBar) window.altPlaceBar();
           }
         };
         const present = async (first) => {
@@ -6550,11 +6551,23 @@
     function cctvPlaceBar() {
       const b = document.getElementById('banner'), bar = document.getElementById('cctvBar');
       if (b && bar) bar.style.top = (b.getBoundingClientRect().bottom + 8) + 'px';
+      altPlaceBar();
     }
+    // 경로 비교 버튼(카카오 / 티맵): CCTV 버튼이 있으면 그 아래 한 칸, 없으면 배너 바로 아래
+    function altPlaceBar() {
+      const ab = document.getElementById('routeAltBar'); if (!ab) return;
+      const b = document.getElementById('banner'), c = document.getElementById('cctvBar');
+      let t = b ? b.getBoundingClientRect().bottom + 8 : 110;
+      if (c && c.offsetHeight > 0) t = c.getBoundingClientRect().bottom + 6;
+      ab.style.top = t + 'px';
+    }
+    window.altPlaceBar = altPlaceBar;
     (function () {
       const b = document.getElementById('banner');
       if (b && window.ResizeObserver) new ResizeObserver(cctvPlaceBar).observe(b);
       window.addEventListener('resize', cctvPlaceBar);
+      const c = document.getElementById('cctvBar');
+      if (c && window.MutationObserver) new MutationObserver(altPlaceBar).observe(c, { attributes: true, childList: true });
     })();
     function cctvDist(m) { return m < 1000 ? m + 'm' : (m / 1000).toFixed(1).replace(/\.0$/, '') + 'km'; }
     function cctvStop() {
