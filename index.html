@@ -5445,6 +5445,7 @@
           if (!altRef || !map) return;
           const cur = altRef.cur, alt = altRef.alt;
           altPoly = new kakao.maps.Polyline({ map, path: alt.d.path.map(q => new kakao.maps.LatLng(q.lat, q.lng)), strokeWeight: 5, strokeColor: '#f97316', strokeOpacity: 0.95, strokeStyle: 'shortdash', zIndex: 7 });
+          if (detourPoly) { detourPoly.setMap(null); detourPoly = null; }   // 같은 경로를 하늘색으로 또 그리지 않음 (비교 선이 있을 때)
           if (!(destItem.opts && destItem.opts.length > 1)) {   // 고속도로 경로 선택 때는 그쪽 버튼만 씀
             const bar = document.createElement('div');
             bar.id = 'routeAltBar';
