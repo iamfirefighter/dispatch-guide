@@ -3399,6 +3399,7 @@
     const GRAYOK = new URLSearchParams(location.search).get('grayok') === '1';   // 시험용: 주소 끝에 ?grayok=1 을 붙이면 이름만 없고 자료는 있는 끝 구간(이름 없는 길 250m 이상)은 회색 후보로 보지 않음
     const WIDEOVER_M = new URLSearchParams(location.search).get('wideover') === '1' ? 150 : 30;   // 시험용: 주소 끝에 ?wideover=1 을 붙이면 큰길과 겹친 좁은 길 구간을 150m 미만까지 경고에서 제외 (기본 30m)
     const WIDEOVER_SOFT_M = Math.max(60, WIDEOVER_M);   // 큰길 위에서 좁은 길과 겹친 구간이 이 길이(m) 미만이면 경고를 관심으로 낮춤 (WIDEOVER_M 미만은 제외)
+    const WIDE_NEAR_M = 12;   // 큰길 중심선에서 이 거리(m) 안이면 넓은 큰길 위 경로로 봄 (왕복 큰길은 중심선과 차로가 5~9m 떨어질 수 있음)
     const NOFARM = new URLSearchParams(location.search).get('nofarm') === '1';   // 시험용: 주소 끝에 ?nofarm=1 을 붙이면 우회 탐색의 농로 제외 관문을 건너뜀
     const ROUTE_PRIORITY = (() => { const v = new URLSearchParams(location.search).get('p'); return ['RECOMMEND', 'TIME', 'DISTANCE', 'MAIN_ROAD'].includes(v) ? v : 'RECOMMEND'; })();   // 시험용: 주소 뒤에 &p=MAIN_ROAD 처럼 붙이면 그 옵션으로 경로 요청
     const OSRM_BASE = 'https://still-waterfall-74f1.misty-mode-cd77.workers.dev/osrm';   // 고속도로 진입 램프용 OSRM (나중에 worker 주소로 교체 가능)
@@ -3956,10 +3957,13 @@
         const ov = h.lastDist - h.distFromStart;
         if (ov >= WIDEOVER_SOFT_M) continue;
         const ky2 = 110540, kx2 = 111320 * Math.cos(toRad(h.lat));
-        const onWide = nearbyWideSegs(h.lat, h.lng, ROUTE_ON_PATH_M + 4).some(w => segDist(w, h.lat, h.lng, kx2, ky2) <= ROUTE_ON_PATH_M);
-        if (!onWide) continue;
-        if (ov < WIDEOVER_M) { dbgRemoved.push([h.rn, h.bt, h.distFromStart, h.lastDist]); merged.splice(i, 1); }
-        else if (h.cls !== 'caution') { h.cls = 'caution'; h.weak = true; h.title += ' / 옆길 접점 가능성'; dbgRemoved.push(['낮춤', h.rn, h.bt, h.distFromStart, h.lastDist]); }   // 30~60m 겹침: 빼지 않고 관심으로 낮춤 (소리 없음)
+        let wd = 1e9;   // 이 마커에서 가장 가까운 큰길(4m 초과) 중심선까지 거리
+        for (const w of nearbyWideSegs(h.lat, h.lng, WIDE_NEAR_M + 4)) { const dd = segDist(w, h.lat, h.lng, kx2, ky2); if (dd < wd) wd = dd; }
+        if (wd > WIDE_NEAR_M) { dbgRemoved.push(['유지', h.rn, h.bt, Math.round(ov), wd > 1e8 ? '없음' : +wd.toFixed(1)]); continue; }
+        const onWide = wd <= ROUTE_ON_PATH_M;   // 큰길 중심선 4.5m 이내면 큰길 위, 그 밖(12m 이내)은 넓은 큰길의 바깥 차로로 봄
+        dbgRemoved.push([onWide && ov < WIDEOVER_M ? '제외' : '낮춤', h.rn, h.bt, Math.round(ov), +wd.toFixed(1)]);
+        if (onWide && ov < WIDEOVER_M) merged.splice(i, 1);
+        else if (h.cls !== 'caution') { h.cls = 'caution'; h.weak = true; h.title += ' / 옆길 접점 가능성'; }   // 빼지 않고 관심으로 낮춤 (소리 없음)
       }
       window._roadDbg = { seg: Object.values(dbgAgg), merged: dbgMerged, removed: dbgRemoved };
       window._roadDump = () => { const r = window._roadDbg; if (!r) return '기록 없음'; return r.seg.filter(o => o.n['통과'] || o.d0 < 9).sort((a, b) => a.from - b.from).map(o => `${o.rn} ${o.bt}m id${o.id} ${o.from}~${o.to}m 통과${o.n['통과'] || 0} 먼${o.n['먼'] || 0} 방향${o.n['방향'] || 0} 최소거리${o.d0} 최소방향차${o.a0}`).join('\n') + '\n--합친 결과: ' + JSON.stringify(r.merged) + '\n--30m규칙 제외: ' + JSON.stringify(r.removed); };
