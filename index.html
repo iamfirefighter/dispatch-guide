@@ -3671,7 +3671,7 @@
 
     // 농로 확인 필요: 경로가 OSM 농로 위를 60m 이상 지나는데 그 자리에 행안부 도로 자료(폭)가 없으면 알림
     // 폭은 모르는 길이라는 신호일 뿐이며, 고속도로 위 구간은 제외. 우회 점수에는 넣지 않음
-    const FARM_MIN_M = 60, FARM_ON_M = 10, FARM_ROAD_M = 12, FARM_JOIN_M = 150;
+    const FARM_MIN_M = 60, FARM_ON_M = 10, FARM_ROAD_M = 12, FARM_WIDE_M = 20, FARM_JOIN_M = 150;   // FARM_WIDE_M: 큰길(4m 초과) 중심선에서 이 거리 안이면 큰길 위 경로로 보고 농로 경고를 내지 않음 (중앙분리대 있는 넓은 길은 중심선과 차로가 멀 수 있음)
     function onOsmFarm(p, ws) {
       const ky = 110540, kx = 111320 * Math.cos(toRad(p.lat));
       for (const o of ws) {
@@ -3687,7 +3687,8 @@
     }
     function hasRoadData(p) {
       const ky = 110540, kx = 111320 * Math.cos(toRad(p.lat));
-      return nearbySegs(p.lat, p.lng, 16).concat(nearbyWideSegs(p.lat, p.lng, 16)).some(sg => !isNaN(sg.bt) && segDist(sg, p.lat, p.lng, kx, ky) <= FARM_ROAD_M);
+      return nearbySegs(p.lat, p.lng, 16).some(sg => !isNaN(sg.bt) && segDist(sg, p.lat, p.lng, kx, ky) <= FARM_ROAD_M)
+        || nearbyWideSegs(p.lat, p.lng, FARM_WIDE_M + 4).some(sg => !isNaN(sg.bt) && segDist(sg, p.lat, p.lng, kx, ky) <= FARM_WIDE_M);
     }
     function farmHazards(pts, mask) {
       const runs = [];
@@ -3952,11 +3953,22 @@
       merged.forEach(h => { if (h.ref) h.title += h.ref === 'enter' ? ' / 위성 참고 진입 주의' : ' / 위성 참고 확인 필요'; });
       // 큰 길 위를 달리는데 좁은 길과 겹친 구간이 30m 미만이면 (옆길 합류 등) 경고에서 제외
       const dbgRemoved = [], dbgMerged = merged.map(h => [h.rn, h.bt, h.distFromStart, h.lastDist]);
+      const ky2 = 110540;
+      const nearW = (p, lim, nm) => { const kx = 111320 * Math.cos(toRad(p.lat)); return nearbyWideSegs(p.lat, p.lng, lim + 4).some(w => segDist(w, p.lat, p.lng, kx, ky2) <= lim && (!nm || w.rn === nm)); };
       for (let i = merged.length - 1; i >= 0; i--) {
         const h = merged[i];
         const ov = h.lastDist - h.distFromStart;
-        if (ov >= WIDEOVER_SOFT_M) continue;
-        const ky2 = 110540, kx2 = 111320 * Math.cos(toRad(h.lat));
+        if (ov >= WIDEOVER_SOFT_M) {
+          // 겹침이 긴 경우: 그 구간 경로 거의 전부가 같은 큰길 위이면 큰길에 겹쳐 그려진 좁은 길 자료로 보고 관심으로 낮춤
+          if (h.cls !== 'caution') {
+            const run = points.filter(p => p.cumDist >= h.distFromStart && p.cumDist <= h.lastDist);
+            const okA = run.length >= 3 && run.filter(p => nearW(p, ROUTE_ON_PATH_M)).length >= run.length * 0.9;
+            const okB = run.length >= 3 && run.filter(p => nearW(p, WIDE_NEAR_M, h.rn)).length >= run.length * 0.9;
+            if (okA || okB) { h.cls = 'caution'; h.weak = true; h.title += ' / 큰길과 겹침'; dbgRemoved.push(['낮춤(겹침)', h.rn, h.bt, Math.round(ov), okA ? 'A' : 'B']); }
+          }
+          continue;
+        }
+        const kx2 = 111320 * Math.cos(toRad(h.lat));
         let wd = 1e9;   // 이 마커에서 가장 가까운 큰길(4m 초과) 중심선까지 거리
         for (const w of nearbyWideSegs(h.lat, h.lng, WIDE_NEAR_M + 4)) { const dd = segDist(w, h.lat, h.lng, kx2, ky2); if (dd < wd) wd = dd; }
         if (wd > WIDE_NEAR_M) { dbgRemoved.push(['유지', h.rn, h.bt, Math.round(ov), wd > 1e8 ? '없음' : +wd.toFixed(1)]); continue; }
