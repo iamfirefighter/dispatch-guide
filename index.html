@@ -4502,7 +4502,7 @@
       if (sumPanel && sumPanel.classList.contains('show')) { sumPanel.insertAdjacentHTML('beforeend', detourHtml); clearTimeout(sumTimer); sumTimer = setTimeout(closeSummaryList, 10000); }   // 열려 있으면 10초 더 보여 줌
       const twoWay = !!(best && o.onRef);   // 추천이 있으면 (티맵 경로든 경유지 우회든) 왼쪽 위 버튼 두 개와 지도에 두 경로 / 점수를 같이 보여 줌
       if (o.onBest) o.onBest(twoWay ? null : best);
-      if (o.onRef) o.onRef(twoWay ? { d: best.d, hz: best.hz, name: best.w && best.w.tmap ? '티맵' : '우회 경로' } : (best ? null : tref));   // 추천이 없으면 카카오와 다른 티맵 경로만 같이 보여 줌
+      if (o.onRef) o.onRef(twoWay ? { d: best.d, hz: best.hz, rec: 1, name: best.w && best.w.tmap ? '티맵' : '우회 경로' } : (best ? null : tref));   // 추천이 없으면 카카오와 다른 티맵 경로만 같이 보여 줌
     }
     function sumBearing(h) {
       const p = activeRouteData && activeRouteData.path;
@@ -5421,6 +5421,8 @@
         }
         let detourSw = false, detourDone = false, detourBest = null, detourOrig = null;
         let altRef = null, altPoly = null, altChips = [];
+        let pendingAlert = null;
+        const flushAlert = () => { const f = pendingAlert; pendingAlert = null; if (f) f(); };
         if (window._altClear) { try { window._altClear(); } catch (e) {} }
         const clearAlt = () => { if (altPoly) { altPoly.setMap(null); altPoly = null; } altChips.forEach(c => c.setMap(null)); altChips = []; const ab = document.getElementById('routeAltBar'); if (ab) ab.remove(); };
         window._altClear = clearAlt;
@@ -5484,7 +5486,9 @@
             setBanner(top.cls, top.title, sub, true);
             clearDetour();
             if (!isReroute && canShowSummary(destItem)) showSummaryList(hazards);
-            onAlertTrigger(top.cls, top.title, `route_${top.rn}_${top.distFromStart}`);
+            const fireAlert = () => onAlertTrigger(top.cls, top.title, `route_${top.rn}_${top.distFromStart}`);
+            if (first && !isReroute && !destItem.hwLeg && !detourDone) { const rn0 = window._rgRun; pendingAlert = () => { if (rn0 === window._rgRun) fireAlert(); }; }   // 우회 검색이 끝날 때까지 첫 알림을 미룸 (우회가 기본이 되면 그 경로 기준으로 한 번만 울림)
+            else fireAlert();
           } else {
             setBanner(
               'caution',
@@ -5493,7 +5497,7 @@
               true
             );
           }
-          if (!destItem.hwLeg && !detourDone) { detourDone = true; findDetour({ onBest: b => { if (myRun !== window._rgRun) return; detourBest = b; drawDetourBar(); }, onRef: r => { if (myRun !== window._rgRun) return; altRef = r ? { cur: { name: (r.name || '티맵') === '티맵' ? '카카오' : '원래 경로', d: data, sc: detourScore(hazards) }, alt: { name: r.name || '티맵', d: r.d, sc: detourScore(r.hz || []) } } : null; drawAlt(); }, oLat: Number(originLat), oLng: Number(originLng), dLat: Number(destItem.y), dLng: Number(destItem.x), path: kakaoPath, duration: Number(data.duration || 0), distance: Number(data.distance || 0), hazards }); }
+          if (!destItem.hwLeg && !detourDone) { detourDone = true; findDetour({ onBest: b => { if (myRun !== window._rgRun) return; detourBest = b; drawDetourBar(); }, onRef: r => { if (myRun !== window._rgRun) return; altRef = r ? { cur: { name: (r.name || '티맵') === '티맵' ? '카카오' : '원래 경로', d: data, sc: detourScore(hazards) }, alt: { name: r.name || '티맵', d: r.d, sc: detourScore(r.hz || []) } } : null; if (r && r.rec) { pendingAlert = null; swapAlt(); } else { drawAlt(); flushAlert(); } }, oLat: Number(originLat), oLng: Number(originLng), dLat: Number(destItem.y), dLng: Number(destItem.x), path: kakaoPath, duration: Number(data.duration || 0), distance: Number(data.distance || 0), hazards }).catch(() => {}).then(flushAlert); setTimeout(flushAlert, 8000); }
         };
         const clearChoice = () => {
           (window._rcPolys || []).forEach(p => p.setMap(null));
