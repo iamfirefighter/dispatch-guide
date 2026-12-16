@@ -5445,15 +5445,13 @@
           if (!altRef || !map) return;
           const cur = altRef.cur, alt = altRef.alt;
           altPoly = new kakao.maps.Polyline({ map, path: alt.d.path.map(q => new kakao.maps.LatLng(q.lat, q.lng)), strokeWeight: 5, strokeColor: '#f97316', strokeOpacity: 0.95, strokeStyle: 'shortdash', zIndex: 7 });
-          altChip(altPt(cur.d.path, alt.d.path), '<b>' + cur.name + ' / 안내 중</b><br>' + altTxt(cur), '#2563eb', null);
-          altChip(altPt(alt.d.path, cur.d.path), '<b>' + alt.name + '</b> / 누르면 변경<br>' + altTxt(alt), '#f97316', swapAlt);
           if (!(destItem.opts && destItem.opts.length > 1)) {   // 고속도로 경로 선택 때는 그쪽 버튼만 씀
             const bar = document.createElement('div');
             bar.id = 'routeAltBar';
             bar.style.cssText = 'position:fixed;left:8px;box-sizing:border-box;top:calc(env(safe-area-inset-top,0px) + var(--lt,158px));z-index:1050;display:flex;flex-direction:column;gap:6px;';
             const mk = (x, active) => {
               const b = document.createElement('button');
-              b.style.cssText = 'min-width:0;white-space:nowrap;border-radius:12px;padding:6px 10px;font:12px/1.35 sans-serif;text-align:left;box-shadow:0 2px 6px rgba(0,0,0,.3);background:#fff;color:#0f172a;border:' + (active ? '2px solid #2563eb' : '1px solid #94a3b8') + ';';
+              b.style.cssText = 'min-width:0;white-space:nowrap;border-radius:12px;padding:6px 10px;font:12px/1.35 sans-serif;text-align:left;box-shadow:0 2px 6px rgba(0,0,0,.3);background:#fff;color:#0f172a;border:' + (active ? '2px solid #2563eb' : '2px solid #f97316') + ';';
               b.innerHTML = '<b style="font-size:13px;">' + x.name + (active ? ' / 안내 중' : '') + '</b><br>' + altTxt(x);
               if (!active) b.onclick = swapAlt;
               return b;
