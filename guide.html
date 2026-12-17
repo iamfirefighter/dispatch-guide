@@ -205,6 +205,14 @@ footer{margin-top:24px;background:var(--navy);color:#c8d6ea;padding:22px 56px;fo
     <li><span>5</span><div><b>경로취소</b>를 누르면 경로와 함께 임시 출발지, 도착 배지도 모두 지워집니다.</div></li>
   </ol>
   <div class="note">
+    <b class="t">음성으로 검색</b>
+    <p>검색창 옆 <b>🎤</b>를 누르고 주소나 장소를 말하면 검색창에 글자가 들어가면서 바로 검색됩니다. 번지는 "사칠이 다시 이"처럼 한 자리씩 말하거나 "사백칠십이 다시 이"처럼 말해도 <b>472-2</b>로 바뀝니다. 소음이 있거나 시골 지명은 틀리게 알아들을 수 있으니 검색창의 글자를 꼭 확인하세요. 처음 누를 때 마이크 허용이 필요합니다.</p>
+  </div>
+  <div class="note">
+    <b class="t">지령 문자 붙여넣기</b>
+    <p>지령 문자를 복사해서 검색창에 붙여넣으면 문자 안의 <b>좌표</b>나 <b>주소</b>를 찾아 목적지로 지정합니다. 좌표가 있으면 그 위치를 바로 쓰고, 좌표가 없으면 주소로 검색해 후보를 보여 줍니다. 전화번호와 나머지 글자는 쓰지 않고 저장하지도 않습니다. 금산에서 50km 넘게 떨어진 좌표는 확인 질문이 나옵니다.</p>
+  </div>
+  <div class="note">
     <b class="t">임시 출발지</b>
     <p>지도를 길게 누르면 "여기를 임시 출발지로 지정할까요?"가 뜹니다. 지정하면 내 위치(GPS) 대신 그 지점에서 경로를 시작합니다. 이미 임시 출발지가 있을 때 길게 누르면 그 지점이 도착지가 됩니다. <b>내 위치</b> 버튼을 누르면 임시 출발지가 해제됩니다.</p>
   </div>
@@ -212,6 +220,10 @@ footer{margin-top:24px;background:var(--navy);color:#c8d6ea;padding:22px 56px;fo
 
 <section id="s2">
   <div class="sh"><i>02</i><h2>화면 버튼</h2></div>
+  <div class="label">검색창 옆</div>
+  <div class="btns">
+    <div class="btn"><div class="ic">🎤</div><div><b>음성 검색</b><small>말하면 주소가 검색창에 입력되고 바로 검색</small></div></div>
+  </div>
   <div class="label">오른쪽 원형 버튼</div>
   <div class="btns">
     <div class="btn"><div class="ic">＋−</div><div><b>+ / −</b><small>지도 확대, 축소</small></div></div>
@@ -221,7 +233,7 @@ footer{margin-top:24px;background:var(--navy);color:#c8d6ea;padding:22px 56px;fo
   <div class="label">왼쪽 위 버튼 (경로가 있을 때)</div>
   <div class="btns">
     <div class="btn"><div class="ic">⚠️</div><div><b>경로주의사항</b><small>경로 위 주의 구간 목록 다시 보기</small></div></div>
-    <div class="btn"><div class="ic">↔</div><div><b>우회 경로</b><small>하늘색 버튼. 더 나은 대안이 있을 때만 나옴</small></div></div>
+    <div class="btn"><div class="ic">↔</div><div><b>경로 비교</b><small>원래 경로와 우회 경로 버튼. 더 나은 대안이 있을 때만 나옴</small></div></div>
   </div>
   <div class="label">아래 메뉴</div>
   <div class="btns">
@@ -242,7 +254,7 @@ footer{margin-top:24px;background:var(--navy);color:#c8d6ea;padding:22px 56px;fo
   <div class="note">
     <b class="t">경로주의사항과 우회 경로</b>
     <p>경로를 만들면 경로 위 주의 구간 목록이 15초 동안 나타났다가 저절로 닫힙니다. 다시 보려면 왼쪽 위 <b>⚠️ 경로주의사항</b>을 누르세요. 목록 제목 줄의 <b>닫기</b>를 누르면 바로 닫힙니다.</p>
-    <p>경로 위 위험이 크고 더 나은 길이 있으면 그 아래에 하늘색 <b>우회 경로</b> 버튼이 나옵니다. 누르면 우회 경로로 바뀌고, 다시 누르면 원래 경로로 돌아옵니다. 우회 경로가 더 안전하다는 보장은 아니며 어느 길로 갈지는 대원이 판단합니다. 위험이 크지 않거나 대안이 없으면 우회 버튼은 나오지 않습니다.</p>
+    <p>경로 위 위험이 크고 더 나은 길이 있으면 왼쪽 위에 경로 버튼 두 개(원래 경로와 우회 경로)가 나옵니다. 각 버튼에 위험도, 시간, 거리가 표시되고, 안내 중인 경로는 <b>안내 중</b>, 다른 경로는 <b>누르면 변경</b>으로 보입니다. 누르면 그 경로로 바뀌고 다시 누르면 돌아옵니다. 지도에는 선택한 경로 한 줄만 그려집니다. CCTV 버튼이 있으면 경로 버튼은 그 아래에 놓입니다. 우회 경로가 더 안전하다는 보장은 아니며 어느 길로 갈지는 대원이 판단합니다. 위험이 크지 않거나 대안이 없으면 경로 버튼은 나오지 않습니다.</p>
   </div>
   <div class="note warn">
     <b class="t">주행 중 글자가 거꾸로 보일 때</b>
@@ -392,13 +404,14 @@ footer{margin-top:24px;background:var(--navy);color:#c8d6ea;padding:22px 56px;fo
     <tbody>
       <tr><td>등급</td><td>3점 미만 낮음 / 3점 이상 보통 / 8점 이상 높음</td></tr>
       <tr><td>우회를 찾는 때</td><td>원래 경로가 3점 이상일 때만 찾습니다. 목적지 앞 300m는 어느 길로 가도 같은 구간이라 비교에서 뺍니다. 그 점수가 0이면 찾지 않습니다.</td></tr>
+      <tr><td>안내 순서</td><td>우회를 찾는 동안 <b>경로 비교 중</b>이 표시되고 경로선은 아직 그리지 않습니다. 우회가 더 나으면 우회 경로가 처음부터 <b>안내 중</b>이 되고, 아니면 원래 경로가 그려집니다. 경고음은 최종 경로 기준으로 한 번만 울립니다. 비교가 15초 넘게 걸리면 원래 경로를 먼저 보여 줍니다.</td></tr>
       <tr><td>우회 후보</td><td>목적지 둘레의 넓은 도로(폭 8m 이상 20m 이하, 이름 있는 길)를 지나도록 만든 경로</td></tr>
       <tr><td>후보로 인정</td><td>점수가 원래 경로의 70% 이하이고, 추가 시간이 한도 안일 때. 한도는 원래 시간의 35%이며 최소 2분, 최대 5분입니다.</td></tr>
       <tr><td>제외 조건</td><td>목적지 앞 300m를 뺀 구간에서 150도 이상 되돌아 꺾이는 곳이 있거나, 원래 경로보다 농로(이름과 폭 자료가 있는 도로는 제외)를 150m 넘게 더 지나면 제외합니다.</td></tr>
       <tr><td>마지막 확인</td><td>우회 경로의 목적지 앞 500m가 도로 자료에 있는지 봅니다. 절반 이상 자료가 없거나 농로이면 제외합니다.</td></tr>
     </tbody>
   </table>
-  <p style="font-size:14px;color:var(--muted)">조건에 맞는 대안이 없으면 우회 버튼은 나오지 않습니다. 우회 경로는 비교 자료이고, 어느 길로 갈지는 대원이 판단합니다.</p>
+  <p style="font-size:14px;color:var(--muted)">조건에 맞는 대안이 없으면 경로 비교 버튼은 나오지 않습니다. 우회 경로는 비교 자료이고, 어느 길로 갈지는 대원이 판단합니다.</p>
 
   <h3>어디까지 보나</h3>
   <table>
