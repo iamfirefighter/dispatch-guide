@@ -6456,6 +6456,7 @@
         try { rec.start(); } catch (e) { listening = false; }
       };
     })();
+<<<<<<< HEAD
 
     // ===== 지령 문자 붙여넣기: 좌표가 있으면 그 위치로, 없으면 주소로 검색 =====
     function smsParse(raw) {
@@ -6501,6 +6502,8 @@
       e.preventDefault();
       smsGo(r);
     });
+=======
+>>>>>>> ae326eab452b8c11f918f8dd617f172bb996cd2f
     document.getElementById('q').addEventListener('keydown', e => { if (e.key === 'Enter') runSearch(); });
     // 검색창 밖(지도·확대 버튼·아래 버튼 등)을 터치하면 키보드를 내림
     document.addEventListener('touchstart', e => {
