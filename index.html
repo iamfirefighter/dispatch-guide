@@ -176,6 +176,11 @@
     #speedBadge small { display: block; font-size: 12px; font-weight: 400; opacity: .85; margin-top: 1px; }
     #searchRow #q { grid-column: span 3; min-width: 0; width: 100%; box-sizing: border-box; font-size: 16px; padding: 0 10px; height: 40px; border: 1px solid #cbd5e1; border-radius: 8px; }
     #searchRow #searchBtn { font-size: 14px; }
+    #searchRow #micBtn { display: none; font-size: 18px; }
+    #searchRow.hasMic { grid-template-columns: 5fr 1fr 2fr; }
+    #searchRow.hasMic #q { grid-column: auto; }
+    #searchRow.hasMic #micBtn { display: block; }
+    #searchRow #micBtn.on { background: #dc2626; color: #fff; }
     #results {
       position: absolute; left: 0; right: 0; bottom: 100%; max-height: 40vh; overflow: auto;
       background: #fff; box-shadow: 0 -2px 8px rgba(0,0,0,.25); display: none;
@@ -644,6 +649,7 @@
     <div id="results" role="listbox" aria-label="검색 결과 목록"></div>
     <div id="searchRow" class="brow">
       <input id="q" type="search" aria-label="주소 또는 장소 검색" placeholder="주소 또는 장소 검색 (예: 금산군청)" />
+      <button id="micBtn" type="button" aria-label="음성으로 주소 검색">🎤</button>
       <button id="searchBtn" type="button" aria-label="검색 실행">검색</button>
     </div>
     <div id="vehRow">
@@ -4502,7 +4508,7 @@
       if (sumPanel && sumPanel.classList.contains('show')) { sumPanel.insertAdjacentHTML('beforeend', detourHtml); clearTimeout(sumTimer); sumTimer = setTimeout(closeSummaryList, 10000); }   // 열려 있으면 10초 더 보여 줌
       const twoWay = !!(best && o.onRef);   // 추천이 있으면 (티맵 경로든 경유지 우회든) 왼쪽 위 버튼 두 개와 지도에 두 경로 / 점수를 같이 보여 줌
       if (o.onBest) o.onBest(twoWay ? null : best);
-      if (o.onRef) o.onRef(twoWay ? { d: best.d, hz: best.hz, name: best.w && best.w.tmap ? '티맵' : '우회 경로' } : (best ? null : tref));   // 추천이 없으면 카카오와 다른 티맵 경로만 같이 보여 줌
+      if (o.onRef) o.onRef(twoWay ? { d: best.d, hz: best.hz, rec: 1, name: best.w && best.w.tmap ? '티맵' : '우회 경로' } : (best ? null : tref));   // 추천이 없으면 카카오와 다른 티맵 경로만 같이 보여 줌
     }
     function sumBearing(h) {
       const p = activeRouteData && activeRouteData.path;
@@ -4912,8 +4918,8 @@
     }
     (function () {
       const el = document.getElementById('map');
-      let tm = null, sx = 0, sy = 0;
-      const stop = () => { if (tm) { clearTimeout(tm); tm = null; } };
+      let tm = null, sx = 0, sy = 0, touchAt = 0;
+      const stop = () => { touchAt = Date.now(); if (tm) { clearTimeout(tm); tm = null; } };
       el.addEventListener('touchstart', e => {
         stop();
         if (e.touches.length !== 1) return;
@@ -4934,6 +4940,7 @@
       // 컴퓨터: 지도에서 마우스 오른쪽 클릭으로 임시 출발지 지정
       el.addEventListener('contextmenu', e => {
         e.preventDefault();
+        if (e.pointerType === 'touch' || Date.now() - touchAt < 1500) return;   // 손가락 길게 누르기는 위 타이머가 이미 처리함 (두 번 뜨는 것 방지)
         try {
           const r = el.getBoundingClientRect();
           const ll = map.getProjection().coordsFromContainerPoint(new kakao.maps.Point(e.clientX - r.left, e.clientY - r.top));
@@ -5421,6 +5428,8 @@
         }
         let detourSw = false, detourDone = false, detourBest = null, detourOrig = null;
         let altRef = null, altPoly = null, altChips = [];
+        let pendingAlert = null, pendingShow = null;
+        const flushAlert = () => { const g = pendingShow, f = pendingAlert; pendingShow = null; pendingAlert = null; if (myRun !== window._rgRun) return; if (g) g(); if (f) f(); };
         if (window._altClear) { try { window._altClear(); } catch (e) {} }
         const clearAlt = () => { if (altPoly) { altPoly.setMap(null); altPoly = null; } altChips.forEach(c => c.setMap(null)); altChips = []; const ab = document.getElementById('routeAltBar'); if (ab) ab.remove(); };
         window._altClear = clearAlt;
@@ -5445,21 +5454,21 @@
           if (!altRef || !map) return;
           const cur = altRef.cur, alt = altRef.alt;
           altPoly = new kakao.maps.Polyline({ map, path: alt.d.path.map(q => new kakao.maps.LatLng(q.lat, q.lng)), strokeWeight: 5, strokeColor: '#f97316', strokeOpacity: 0.95, strokeStyle: 'shortdash', zIndex: 7 });
-          altChip(altPt(cur.d.path, alt.d.path), '<b>' + cur.name + ' / 안내 중</b><br>' + altTxt(cur), '#2563eb', null);
-          altChip(altPt(alt.d.path, cur.d.path), '<b>' + alt.name + '</b> / 누르면 변경<br>' + altTxt(alt), '#f97316', swapAlt);
+          if (detourPoly) { detourPoly.setMap(null); detourPoly = null; }   // 같은 경로를 하늘색으로 또 그리지 않음 (비교 선이 있을 때)
           if (!(destItem.opts && destItem.opts.length > 1)) {   // 고속도로 경로 선택 때는 그쪽 버튼만 씀
             const bar = document.createElement('div');
             bar.id = 'routeAltBar';
-            bar.style.cssText = 'position:fixed;left:8px;box-sizing:border-box;top:calc(env(safe-area-inset-top,0px) + var(--lt,158px));z-index:1050;display:flex;flex-direction:column;gap:6px;';
+            bar.style.cssText = 'position:fixed;left:8px;box-sizing:border-box;top:calc(env(safe-area-inset-top,0px) + var(--lt,158px));z-index:1050;display:flex;flex-direction:column;gap:4px;';
             const mk = (x, active) => {
               const b = document.createElement('button');
-              b.style.cssText = 'min-width:0;white-space:nowrap;border-radius:12px;padding:6px 10px;font:12px/1.35 sans-serif;text-align:left;box-shadow:0 2px 6px rgba(0,0,0,.3);background:#fff;color:#0f172a;border:' + (active ? '2px solid #2563eb' : '1px solid #94a3b8') + ';';
-              b.innerHTML = '<b style="font-size:13px;">' + x.name + (active ? ' / 안내 중' : '') + '</b><br>' + altTxt(x);
+              b.style.cssText = 'min-width:0;white-space:nowrap;border-radius:10px;padding:4px 8px;font:10.5px/1.3 sans-serif;text-align:left;box-shadow:0 2px 6px rgba(0,0,0,.25);background:rgba(255,255,255,.8);color:#0f172a;border:' + (active ? '2px solid #2563eb' : '2px solid #f97316') + ';';
+              b.innerHTML = '<b style="font-size:11.5px;">' + x.name + (active ? ' / 안내 중' : '') + '</b><br>' + altTxt(x);
               if (!active) b.onclick = swapAlt;
               return b;
             };
             bar.appendChild(mk(cur, true)); bar.appendChild(mk(alt, false));
             document.body.appendChild(bar);
+            if (window.altPlaceBar) window.altPlaceBar();
           }
         };
         const present = async (first) => {
@@ -5470,7 +5479,9 @@
 
           const hazards = hwHazFilter(analyzeRouteBottlenecks(kakaoPath), destItem);
           window._cornerMain = (window._cornerDbg || []).slice();   // 시험용: 지금 본선 경로의 꺾임 판정 기록
-          renderRouteOnMap(data.path, hazards, !isReroute);
+          const hold = first && !isReroute && !destItem.hwLeg && !detourDone && detourScore(hazards) >= 3;   // 위험 점수가 높으면 우회 비교가 끝난 뒤에 한 경로만 보여 줌
+          const drawNow = () => renderRouteOnMap(data.path, hazards, !isReroute);
+          if (hold) { pendingShow = drawNow; setBanner('caution', '경로 비교 중', destItem.name, true); } else drawNow();
           if (first && !isReroute) routeStartUi();
 
           try { loadSun(); } catch (e) {}
@@ -5482,19 +5493,22 @@
 
           if (top && (top.cls === 'danger' || top.cls === 'warn')) {
             const sub = `${destItem.name} / ${distKm}km / 약 ${mins}분 / 주의 구간 ${hazards.length}곳${selectedVehicleKey ? '' : ' / 최대 차량 기준'}${altTxt}${dbgTxt}`;
-            setBanner(top.cls, top.title, sub, true);
+            const showTop = () => { setBanner(top.cls, top.title, sub, true); if (!isReroute && canShowSummary(destItem)) showSummaryList(hazards); };
             clearDetour();
-            if (!isReroute && canShowSummary(destItem)) showSummaryList(hazards);
-            onAlertTrigger(top.cls, top.title, `route_${top.rn}_${top.distFromStart}`);
+            if (hold) { const prev = pendingShow; pendingShow = () => { prev(); showTop(); }; } else showTop();
+            const fireAlert = () => { if (!isReroute) { if (window._alertRun === myRun) return; window._alertRun = myRun; } onAlertTrigger(top.cls, top.title, `route_${top.rn}_${top.distFromStart}`); };   // 한 번 울렸으면 같은 검색 안에서는 다시 울리지 않음
+            if (first && !isReroute && !destItem.hwLeg && !detourDone) { const rn0 = window._rgRun; pendingAlert = () => { if (rn0 === window._rgRun) fireAlert(); }; }   // 우회 검색이 끝날 때까지 첫 알림을 미룸 (우회가 기본이 되면 그 경로 기준으로 한 번만 울림)
+            else fireAlert();
           } else {
-            setBanner(
+            const showCaut = () => setBanner(
               'caution',
               `출동경로 / ${distKm}km / 약 ${mins}분`,
               `${destItem.name} / 경로 위 주의 구간 ${hazards.length}곳 표시됨${altTxt}${dbgTxt}`,
               true
             );
+            if (hold) { const prev = pendingShow; pendingShow = () => { prev(); showCaut(); }; } else showCaut();
           }
-          if (!destItem.hwLeg && !detourDone) { detourDone = true; findDetour({ onBest: b => { if (myRun !== window._rgRun) return; detourBest = b; drawDetourBar(); }, onRef: r => { if (myRun !== window._rgRun) return; altRef = r ? { cur: { name: (r.name || '티맵') === '티맵' ? '카카오' : '원래 경로', d: data, sc: detourScore(hazards) }, alt: { name: r.name || '티맵', d: r.d, sc: detourScore(r.hz || []) } } : null; drawAlt(); }, oLat: Number(originLat), oLng: Number(originLng), dLat: Number(destItem.y), dLng: Number(destItem.x), path: kakaoPath, duration: Number(data.duration || 0), distance: Number(data.distance || 0), hazards }); }
+          if (!destItem.hwLeg && !detourDone) { detourDone = true; findDetour({ onBest: b => { if (myRun !== window._rgRun) return; detourBest = b; drawDetourBar(); }, onRef: r => { if (myRun !== window._rgRun) return; altRef = r ? { cur: { name: (r.name || '티맵') === '티맵' ? '카카오' : '원래 경로', d: data, sc: detourScore(hazards) }, alt: { name: r.name || '티맵', d: r.d, sc: detourScore(r.hz || []) } } : null; if (r && r.rec) { pendingAlert = null; pendingShow = null; swapAlt(); } else { drawAlt(); flushAlert(); } }, oLat: Number(originLat), oLng: Number(originLng), dLat: Number(destItem.y), dLng: Number(destItem.x), path: kakaoPath, duration: Number(data.duration || 0), distance: Number(data.distance || 0), hazards }).catch(() => {}).then(flushAlert); setTimeout(flushAlert, 15000); }
         };
         const clearChoice = () => {
           (window._rcPolys || []).forEach(p => p.setMap(null));
@@ -6394,6 +6408,99 @@
     })();
 
     document.getElementById('searchBtn').onclick = runSearch;
+
+    // ===== 음성으로 주소 검색 (브라우저 음성 인식, 한국어) =====
+    function voiceNormalize(raw) {
+      const D = { 공: 0, 영: 0, 일: 1, 이: 2, 삼: 3, 사: 4, 오: 5, 육: 6, 칠: 7, 팔: 8, 구: 9 };
+      const isDig = s => /^[공영일이삼사오육칠팔구]+$/.test(s);
+      const isBig = s => /^[일이삼사오육칠팔구백십]+$/.test(s) && /[백십]/.test(s);
+      const big = s => { let n = 0, cur = null; for (const ch of s) { if (ch === '백') { n += (cur === null ? 1 : cur) * 100; cur = null; } else if (ch === '십') { n += (cur === null ? 1 : cur) * 10; cur = null; } else cur = D[ch]; } return String(n + (cur === null ? 0 : cur)); };
+      const toks = String(raw || '').replace(/[.,!?]+$/g, '').replace(/번지/g, ' ').replace(/([공영일이삼사오육칠팔구백십\d]+)\s*다시\s*([공영일이삼사오육칠팔구백십\d]+)/g, '$1 다시 $2').trim().split(/\s+/).filter(Boolean);
+      const num = t => /^\d+$/.test(t);
+      const out = [];
+      toks.forEach((t, i) => {
+        const prev = out[out.length - 1];
+        const afterLink = i > 0 && /^(다시|에|의)$/.test(toks[i - 1]);
+        if (i > 0 && isBig(t)) out.push(big(t));
+        else if (i > 0 && isDig(t) && (t.length >= 2 || afterLink || (prev && num(prev)))) out.push([...t].map(c => D[c]).join(''));
+        else out.push(t);
+      });
+      const res = [];
+      for (let i = 0; i < out.length; i++) {
+        const t = out[i];
+        if (/^(다시|에|의)$/.test(t) && res.length && num(res[res.length - 1].replace(/-/g, '')) && i + 1 < out.length && num(out[i + 1])) { res[res.length - 1] += '-' + out[i + 1]; i++; continue; }
+        res.push(t);
+      }
+      return res.join(' ');
+    }
+    (function () {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      const btn = document.getElementById('micBtn'), row = document.getElementById('searchRow'), q = document.getElementById('q');
+      if (!SR || !btn || !row) return;
+      row.classList.add('hasMic');
+      const ph0 = q.placeholder;
+      let rec = null, listening = false, msg = '';
+      btn.onclick = () => {
+        if (listening && rec) { try { rec.stop(); } catch (e) {} return; }
+        msg = '';
+        rec = new SR(); rec.lang = 'ko-KR'; rec.interimResults = false; rec.maxAlternatives = 1; rec.continuous = false;
+        rec.onstart = () => { listening = true; btn.classList.add('on'); q.placeholder = '듣는 중 / 주소나 장소를 말씀하세요'; };
+        rec.onresult = e => {
+          const t = e.results[0] && e.results[0][0] ? e.results[0][0].transcript : '';
+          if (!t) return;
+          q.value = voiceNormalize(t);
+          runSearch();
+        };
+        rec.onerror = e => { msg = e.error === 'not-allowed' || e.error === 'service-not-allowed' ? '마이크 권한을 허용해 주세요' : (e.error === 'no-speech' ? '소리가 들리지 않았습니다' : '음성 인식 실패 / 다시 눌러 주세요'); };
+        rec.onend = () => { listening = false; btn.classList.remove('on'); q.placeholder = msg || ph0; if (msg) setTimeout(() => { q.placeholder = ph0; }, 3000); };
+        try { rec.start(); } catch (e) { listening = false; }
+      };
+    })();
+
+    // ===== 지령 문자 붙여넣기: 좌표가 있으면 그 위치로, 없으면 주소로 검색 =====
+    function smsParse(raw) {
+      let t = String(raw || '').replace(/\r/g, '\n');
+      let lat = null, lng = null;
+      const m = t.match(/(\d{2,3}\.\d{3,})\s*[,\/ ]\s*(\d{2,3}\.\d{3,})/);
+      if (m) {
+        let a = Number(m[1]), b = Number(m[2]);
+        if (a >= 124 && a <= 132 && b >= 33 && b <= 39) { const x = a; a = b; b = x; }   // 경도, 위도 순서로 온 경우 바로잡음
+        if (a >= 33 && a <= 39 && b >= 124 && b <= 132) { lat = a; lng = b; }
+      }
+      t = t.replace(/\+?82[- ]?\d{1,2}[- .]?\d{3,4}[- .]?\d{4}/g, ' ').replace(/\b0\d{1,2}[-. ]?\d{3,4}[-. ]?\d{4}\b/g, ' ');   // 전화번호 제거
+      const bm = t.match(/\(([^)]{1,30})\)/);
+      const bld = bm && !/\d{2,3}\.\d{3,}/.test(bm[1]) ? bm[1].trim() : '';
+      const ta = t.replace(/\([^)]*\)/g, ' ');
+      const pre = '(?:[가-힣]+(?:특별시|광역시|특별자치시|특별자치도|도)\\s*)?';
+      const jibun = new RegExp(pre + '[가-힣]+(?:시|군)\\s+(?:[가-힣]+구\\s+)?[가-힣0-9]+(?:읍|면|동)\\s+(?:[가-힣0-9]+(?:리|동|가)\\s+)?(?:산\\s*)?\\d+(?:-\\d+)?');
+      const road = new RegExp(pre + '[가-힣]+(?:시|군|구)\\s+(?:[가-힣0-9]+(?:읍|면)\\s+)?[가-힣0-9]+(?:로|길)(?:\\s*\\d+번?길)?\\s*\\d+(?:-\\d+)?');
+      const am = ta.match(jibun) || ta.match(road);
+      const addr = am ? am[0].replace(/\s+/g, ' ').trim() : '';
+      if (lat === null && !addr) return null;
+      return { lat, lng, addr, bld };
+    }
+    function smsGo(r) {
+      const q = document.getElementById('q');
+      const nm = (r.addr ? r.addr.replace(/^(충청남도|충남)\s*/, '') : '') + (r.bld ? ' (' + r.bld + ')' : '');
+      if (r.lat === null) { q.value = r.addr; runSearch(); return; }
+      if (!map || !(kakao.maps && kakao.maps.services)) return;
+      if (dist(36.1087, 127.4881, r.lat, r.lng) > 50000 && !confirm('금산에서 50km 넘게 떨어진 좌표입니다. 이 위치로 찾을까요?')) return;
+      q.value = nm || (r.lat + ', ' + r.lng);
+      q.blur();
+      const finish = (addr, lot) => gotoPlace({ name: nm || addr || '문자 좌표', sub: '문자 좌표', x: r.lng, y: r.lat, addr: addr || r.addr || '', lot: lot || null });
+      new kakao.maps.services.Geocoder().coord2Address(r.lng, r.lat, (res, st) => {
+        if (st === kakao.maps.services.Status.OK && res[0] && res[0].address) { const a = res[0].address; finish(a.address_name, { b: a.b_code, bun: a.main_address_no, ji: a.sub_address_no, san: a.mountain_yn }); }
+        else finish('', null);
+      });
+    }
+    document.getElementById('q').addEventListener('paste', e => {
+      const t = (e.clipboardData || window.clipboardData).getData('text') || '';
+      if (t.length < 20 && !/\n/.test(t)) return;   // 짧은 글자는 그대로 붙여넣기
+      const r = smsParse(t);
+      if (!r) return;   // 못 읽으면 그대로 붙여넣기
+      e.preventDefault();
+      smsGo(r);
+    });
     document.getElementById('q').addEventListener('keydown', e => { if (e.key === 'Enter') runSearch(); });
     // 검색창 밖(지도·확대 버튼·아래 버튼 등)을 터치하면 키보드를 내림
     document.addEventListener('touchstart', e => {
@@ -6543,11 +6650,23 @@
     function cctvPlaceBar() {
       const b = document.getElementById('banner'), bar = document.getElementById('cctvBar');
       if (b && bar) bar.style.top = (b.getBoundingClientRect().bottom + 8) + 'px';
+      altPlaceBar();
     }
+    // 경로 비교 버튼(카카오 / 티맵): CCTV 버튼이 있으면 그 아래 한 칸, 없으면 배너 바로 아래
+    function altPlaceBar() {
+      const ab = document.getElementById('routeAltBar'); if (!ab) return;
+      const b = document.getElementById('banner'), c = document.getElementById('cctvBar');
+      let t = b ? b.getBoundingClientRect().bottom + 8 : 110;
+      if (c && c.offsetHeight > 0) t = c.getBoundingClientRect().bottom + 6;
+      ab.style.top = t + 'px';
+    }
+    window.altPlaceBar = altPlaceBar;
     (function () {
       const b = document.getElementById('banner');
       if (b && window.ResizeObserver) new ResizeObserver(cctvPlaceBar).observe(b);
       window.addEventListener('resize', cctvPlaceBar);
+      const c = document.getElementById('cctvBar');
+      if (c && window.MutationObserver) new MutationObserver(altPlaceBar).observe(c, { attributes: true, childList: true });
     })();
     function cctvDist(m) { return m < 1000 ? m + 'm' : (m / 1000).toFixed(1).replace(/\.0$/, '') + 'km'; }
     function cctvStop() {
