@@ -3607,18 +3607,47 @@
       }
       return ((Math.atan2(sy, sx) / 2) * 180 / Math.PI + 180) % 180;
     }
+    // 암거가 놓인 길 찾기: 통로 좌표 근처 도로 중 통로 폭보다 3m 넘게 넓지 않은 길(폭 모르는 길 포함)을 ok, 그보다 넓은 큰길을 bad로 나눔
+    const CULVERT_ROAD_M = 15, CULVERT_WIDE_PLUS = 3;
+    function culvertRoads(c) {
+      const w = c[3];
+      if (!w) return null;
+      const ky = 110540, kx = 111320 * Math.cos(toRad(c[1])), ok = [], bad = [];
+      const add = sg => {
+        if (segDist(sg, c[1], c[0], kx, ky) > CULVERT_ON_M) return;
+        if (isNaN(sg.bt) || sg.bt <= w + CULVERT_WIDE_PLUS) ok.push(sg); else bad.push(sg);
+      };
+      nearbySegs(c[1], c[0], CULVERT_ON_M + 20).forEach(add);
+      nearbyWideSegs(c[1], c[0], CULVERT_ON_M + 20).forEach(add);
+      return { ok, bad };
+    }
+    function ptOnSegs(pt, segs) {
+      const ky = 110540, kx = 111320 * Math.cos(toRad(pt.lat));
+      return segs.some(sg => segDist(sg, pt.lat, pt.lng, kx, ky) <= CULVERT_ROAD_M);
+    }
     function culvertHazards(points, v, vName) {
       if (!culvertData || !v || !points.length) return [];
-      const hit = new Map();   // 통로 번호 -> 가장 가까운 경로 점
+      const hit = new Map();   // 통로 번호 -> 가장 가까운 경로 점 / 50m 안 경로 점들
       for (const pt of points) {
         for (const o of culvertsNear(pt.lat, pt.lng, CULVERT_ON_M)) {
           const cur = hit.get(o.i);
-          if (!cur || o.d < cur.d) hit.set(o.i, { d: o.d, pt });
+          if (!cur) hit.set(o.i, { d: o.d, pt, pts: [pt] });
+          else { cur.pts.push(pt); if (o.d < cur.d) { cur.d = o.d; cur.pt = pt; } }
         }
       }
       const raw = [];
       for (const [i, h] of hit) {
         const c = culvertData[i];
+        // 실제 암거가 놓인 길 위로 경로가 지날 때만 인정. 옆의 큰길만 지나가면 제외. 도로 자료가 없으면 예전처럼 50m 기준
+        const rd = culvertRoads(c);
+        if (rd) {
+          if (rd.ok.length) {
+            const on = h.pts.filter(p => ptOnSegs(p, rd.ok));
+            if (!on.length) continue;
+            const kx = 111320 * Math.cos(toRad(c[1])), ky = 110540;
+            h.pt = on.reduce((m, p) => Math.hypot((p.lng - c[0]) * kx, (p.lat - c[1]) * ky) < Math.hypot((m.lng - c[0]) * kx, (m.lat - c[1]) * ky) ? p : m);
+          } else if (rd.bad.length && h.pts.every(p => ptOnSegs(p, rd.bad))) continue;
+        }
         // 경로가 고속도로 위를 달리는 중이면(고속도로 방향과 나란히 지남) 통로를 지나는 것이 아니므로 제외
         const ax = culvertHwAxis(i);
         if (ax !== null && Math.min(angDiff(h.pt.dir, ax), angDiff(h.pt.dir, ax + 180)) < 40) continue;
