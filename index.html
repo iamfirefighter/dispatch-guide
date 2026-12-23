@@ -2372,6 +2372,7 @@
       line(h.t ? '연락처 ' + h.t : '');
       const sp = [h.z && '크기 ' + h.z, h.f, h.w && h.w !== '-' && '하중 ' + h.w, h.l && '조명 ' + h.l].filter(Boolean);
       if (sp.length) line(sp.join(' / '));
+      if (h.u > 0 && h.u < 10) line('헬기 임무 착륙 ' + h.u + '회 (소방헬기운항관리시스템 2024년 이후)');   // 10회 이상은 잘 알려진 곳이라 횟수 안 적음   // 헬기 임무지 통합 자료(이착륙장 시트)
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.textContent = '🧭 찾아가기';
