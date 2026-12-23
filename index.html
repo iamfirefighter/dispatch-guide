@@ -68,6 +68,8 @@
     #sumPanel .sbox.danger b.n { background: #dc2626; }
     #sumPanel .sbox.warn b.n { background: #eab308; color: #0f172a; }
     #sumPanel .sbox.caution b.n { background: #16a34a; }
+    #sumPanel .sbox.gray { border-left-color: #64748b; border-right-color: #64748b; }
+    #sumPanel .sbox.gray b.n { background: #64748b; }
     /* 주의사항 카드: 반투명 + 연한 색 (뒤의 지도와 경로가 비쳐 보이게) */
     #sumPanel .sbox { background: rgba(255,255,255,.72); color: #0f172a; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
     #sumPanel .sbox.stitle { background: rgba(255,255,255,.78); color: #0f172a; border-left-color: #334155; border-right-color: #334155; }
@@ -1887,10 +1889,11 @@
       const isLowSpeed = kmh < LOW_SPEED_KMH;
       const isHighSpeed = kmh >= HIGH_SPEED_KMH;
       const fast = kmh >= FAST_KMH;
-      const segs = nearbySegs(lat, lng, AHEAD_DIST + CORRIDOR_M).filter(sg => !satAiQuietSeg(sg));   // AI 사진상 크게 넓은 구간은 빼고 판정
+      const segs = nearbySegs(lat, lng, AHEAD_DIST + CORRIDOR_M);
+      const quiet = new Set(segs.filter(satAiQuietSeg));   // AI 사진상 크게 넓은 구간: 도로폭 경고에서만 뺌 (급코너는 그대로 판정)
 
       let nearest = null, nd = Infinity;
-      segs.forEach(sg => { const d = segDist(sg, lat, lng, kx, ky); if (d < nd) { nd = d; nearest = sg; } });
+      segs.forEach(sg => { if (quiet.has(sg)) return; const d = segDist(sg, lat, lng, kx, ky); if (d < nd) { nd = d; nearest = sg; } });
 
       let nearestWide = null, nwd = Infinity;
       if (wideLoaded) {
@@ -1923,7 +1926,7 @@
           const rank = TIERS[tierOf(sg.bt)].rank;
           if (isHighSpeed && rank > 0) return;
 
-          const n = Math.max(1, Math.ceil(len / SAMPLE_M));
+          const n = quiet.has(sg) ? -1 : Math.max(1, Math.ceil(len / SAMPLE_M));
           for (let i = 0; i <= n; i++) {
             const px = ax + dx * i / n, py = ay + dy * i / n;
             const along = px * fx + py * fy;
@@ -4194,20 +4197,20 @@
     function satAiApply(hz, a) {
       hz.ai = a;
       const w = a.w != null ? a.w.toFixed(1) + 'm' : null;
-      if (a.s === '비포장') { hz.aiTxt = 'AI 사진 판독: 비포장(흙길)으로 보임'; hz.aiBadge = '<br>사진 흙길'; return; }
+      if (a.s === '비포장') { hz.aiTxt = 'AI 사진 판독: 비포장(흙길)으로 보임'; hz.aiBadge = '<br>항공사진: 흙길'; return; }
       if (hz.farm) {
         hz.aiTxt = w ? `AI 사진 판독: 약 ${w} (도로폭 자료 없음, 사진만으로 본 값)` : 'AI 사진 판독: 확인 불가(가림·흐림)';
-        hz.aiBadge = w ? `<br>AI 약 ${w}` : ''; return;
+        hz.aiBadge = w ? `<br>항공사진 약 ${w}` : ''; return;
       }
       const d = hz.bt.toFixed(1) + 'm';
       if (a.c === 'wider' && a.w - hz.bt > SAT_AI_FAR && !hz.aiLong) {
         if (!hz.gray) { hz.gray = true; hz.origCls = hz.cls; hz.cls = 'caution'; }
-        hz.aiTxt = `자료 ${d} / AI 사진 판독 약 ${w} / 크게 다름, 현장 확인 필요(경고음 끔, 원래 ${TIERS[hz.origCls] ? TIERS[hz.origCls].name : ''})`;
-        hz.aiBadge = `<br>사진 ${w} 크게 다름`; return;
+        hz.aiTxt = `도로폭 자료 ${d}와 다름 / AI 항공사진 판독 약 ${w} / 현장 확인 필요(경고음 끔, 원래 ${TIERS[hz.origCls] ? TIERS[hz.origCls].name : ''})`;
+        hz.aiBadge = `<br>도로폭 자료와 다름<br>항공사진 약 ${w} · 현장 확인`; return;
       }
-      if (a.c === 'same') { hz.aiTxt = `자료 ${d} / AI 사진 판독 약 ${w} / 서로 일치`; hz.aiBadge = '<br>사진도 일치'; }
-      else if (a.c === 'narrower') { hz.aiTxt = `자료 ${d} / AI 사진 판독 약 ${w} / 사진이 더 좁음, 확인 필요`; hz.aiBadge = `<br>사진 ${w} 더 좁음`; }
-      else if (a.c === 'wider') { hz.aiTxt = `자료 ${d} / AI 사진 판독 약 ${w} / 사진이 더 넓음, 확인 필요(경고는 자료 기준 유지)`; hz.aiBadge = `<br>사진 ${w} 다름`; }
+      if (a.c === 'same') { hz.aiTxt = `자료 ${d} / AI 사진 판독 약 ${w} / 서로 일치`; hz.aiBadge = '<br>항공사진도 같음'; }
+      else if (a.c === 'narrower') { hz.aiTxt = `자료 ${d} / AI 사진 판독 약 ${w} / 사진이 더 좁음, 확인 필요`; hz.aiBadge = `<br>항공사진 약 ${w}(더 좁음)`; }
+      else if (a.c === 'wider') { hz.aiTxt = `자료 ${d} / AI 사진 판독 약 ${w} / 사진이 더 넓음, 확인 필요(경고는 자료 기준 유지)`; hz.aiBadge = `<br>항공사진 약 ${w}`; }
       else { hz.aiTxt = `자료 ${d} / AI 사진 판독 불가(가림·흐림)`; hz.aiBadge = ''; }
     }
     // 읽을 자리 정하기: 보통은 구간 안쪽 한 곳. 경로가 같은 좁은 도로를 300m 넘게 따라가면 앞쪽 10/60/110m 세 곳
@@ -4229,8 +4232,8 @@
       } catch (e) { return (hz._aiPlan = one); }
     }
     // 긴 조각: 앞에서부터 2곳 이상 연달아 '크게 넓음'이면 경고를 처음 좁게(또는 못) 읽힌 자리 앞으로 옮김. 아니면 첫 자리 결과를 그대로 붙임
-    // 사진상 넓은 구간(자료와 크게 다름)을 '조용한 구간'으로 기억: 달리면서 울리는 실시간 도로폭 경고와 급코너도 여기서는 끔
-    //  같은 도로명·같은 자료폭의 도로선이 이 구간 경로 15m 안에 있을 때만 해당 (다른 길은 그대로)
+    // 사진상 넓은 구간(자료와 크게 다름)을 '조용한 구간'으로 기억: 달리면서 울리는 실시간 도로폭 경고도 여기서는 끔
+    //  같은 도로명·같은 자료폭의 도로선이 이 구간 경로 15m 안에 있을 때만 해당 (다른 길은 그대로). 급코너 경고는 그대로 둠
     const satAiQuietZones = [];
     function satAiQuiet(hz, hazards, path, fromD, toD) {
       try {
@@ -4238,13 +4241,6 @@
         if (!pts.length) return;
         satAiQuietZones.push({ rn: hz.rn, bt: hz.bt, pts });
         if (satAiQuietZones.length > 200) satAiQuietZones.shift();
-        (hazards || []).forEach(z => {   // 이 구간 안의 급코너(같은 자료폭으로 판정한 것)도 회색으로
-          if (z === hz || z.kind !== 'spot' || z.gray || z.farm || z.culvert || !(Math.abs(z.bt - hz.bt) < 0.01)) return;
-          if (!pts.some(q => dist(q.lat, q.lng, z.lat, z.lng) <= 15)) return;
-          z.gray = true; z.origCls = z.cls; z.cls = 'caution';
-          z.aiTxt = `AI 사진 판독: 이 길이 자료(${hz.bt.toFixed(1)}m)보다 크게 넓어 보여 경고음 끔, 현장 확인 필요`;
-          z.aiBadge = '<br>사진상 넓음';
-        });
       } catch (e) {}
     }
     function satAiQuietSeg(sg) {
@@ -4273,7 +4269,7 @@
       satAiQuiet(hz, hazards, path, hz.distFromStart - 10, newStart);
       hz.distFromStart = newStart; hz.aiMoved = true; hz.ai = vals[0];
       hz.aiTxt = `자료 ${hz.bt.toFixed(1)}m(도로 전체 한 값) / AI 사진 판독: 진입 약 ${enter}m는 약 ${wMin.toFixed(1)}m 이상으로 넓음 / 경고를 좁아지는 곳으로 옮김` + (n >= plan.length ? ' / 그 안쪽은 사진 확인 안 됨' : '');
-      hz.aiBadge = `<br>진입 ${enter}m 넓음`;
+      hz.aiBadge = `<br>입구 ${enter}m는 넓음(항공사진)`;
     }
     // 정사영상 z19를 잘라 판독용 사진(672px, 하늘색 경로선, 분홍 자 A~E 8m 간격·14m·1m 눈금, 가운데 빨간 십자) 만들기
     async function satAiImage(lat, lng, path) {
@@ -4391,7 +4387,23 @@
       if (activeRouteHazards === hazards && activeRouteData) {
         hazards.sort((a, b) => (RANK[a.cls] - RANK[b.cls]) || (a.distFromStart - b.distFromStart));
         renderRouteOnMap(activeRouteData.path, hazards, false);
+        if (hz.gray || hz.aiMoved) satAiRefreshUi(hazards);
       }
+    }
+    // 회색으로 바뀌거나 옮긴 경고가 있으면: 위쪽 배너가 그 경고를 보여 주고 있을 때 남은 경고로 다시 쓰고, 열려 있는 주의사항 목록도 다시 그림
+    function satAiRefreshUi(hazards) {
+      try {
+        const sm = banner.querySelector('small'), sub = sm ? sm.textContent : '';
+        const cur = banner.textContent.slice(0, banner.textContent.length - sub.length);
+        const stale = hazards.some(z => (z.gray || z.aiMoved) && z.title && cur.indexOf(z.title) === 0);
+        if (stale && activeRouteDest) {
+          const top = hazards[0], ng = hazards.filter(z => z.gray).length;
+          const note = ng ? ` / 도로폭 자료와 항공사진이 크게 다른 곳 ${ng}곳(현장 확인)` : '';
+          if (top && (top.cls === 'danger' || top.cls === 'warn')) setBanner(top.cls, top.title, sub + note, true);
+          else setBanner('caution', `출동경로 / ${activeRouteDest.name}`, sub + note, true);
+        }
+        if (sumPanel && sumPanel.classList.contains('show')) showSummaryList(hazards);
+      } catch (e) {}
     }
     // 좁은 길 경고(행안부 도로·농로) 중 현재 위치보다 앞에 남은 것을 가까운 것부터 2곳씩 차례로 읽음 (한 경로 최대 10곳, 급코너는 안 읽음)
     // 중간에 경로를 바꾸거나 다시 찾아도 이미 지나온 경고에는 판독을 쓰지 않음. 경로가 바뀌면 이전 경로 읽기는 멈춤
@@ -4550,6 +4562,7 @@
       return (!n || n === '도로명 없음') ? '이름 없는 길' : n;
     }
     function sumKind(h) {
+      if (h.gray) return `도로폭 자료(${h.bt.toFixed(1)}m)와 다름 · 항공사진 약 ${h.ai && h.ai.w != null ? h.ai.w.toFixed(1) : '?'}m`;
       if (h.kind === 'road') return h.cls === 'danger' || h.cls === 'warn' ? '협소 도로' : '주의 도로';
       return (h.title || '').split(' / ')[1] || '회전 구간';
     }
@@ -4568,7 +4581,7 @@
       const first = sumName(sumList[0]);
       let html = `<div class="sbox stitle" data-close="1"><span class="sx">닫기</span>출동경로 주의사항<small>${first}${hazards.length > 1 ? ' 외 ' + (hazards.length - 1) + '곳' : ''}</small></div>`;
       if (activeRouteDest && activeRouteDest.hwLeg) html += '<div class="hwWarn" style="margin:4px 0">' + HW_WARN.replace('\n', '<br>') + '</div>';
-      sumList.forEach((h, i) => { html += `<div class="sbox ${h.cls}" data-i="${i}"><b class="n">${i + 1}</b>${sumName(h)} / ${sumKind(h)}</div>`; });
+      sumList.forEach((h, i) => { html += `<div class="sbox ${h.gray ? 'gray' : h.cls}" data-i="${i}"><b class="n">${i + 1}</b>${sumName(h)} / ${sumKind(h)}</div>`; });
       sumPanel.innerHTML = html + detourHtml;
       sumPanel.classList.add('show');
       setMarkerNums(true);
