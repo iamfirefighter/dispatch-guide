@@ -80,7 +80,7 @@ p{margin-bottom:10px}
 .tag{font-size:11.5px;font-weight:800;color:#8a5d00;background:var(--amber-bg);border-radius:4px;padding:1px 7px;margin-left:8px}
 
 /* 등급 */
-.grades{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:10px 0 14px}
+.grades{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:10px 0 14px}
 .g{border-radius:10px;padding:16px;break-inside:avoid}
 .g b{display:inline-block;color:#fff;font-size:14px;border-radius:5px;padding:2px 10px;margin-bottom:8px}
 .g strong{display:block;font-size:20px;font-weight:800}
@@ -88,8 +88,9 @@ p{margin-bottom:10px}
 .g.r{background:var(--red-bg)} .g.r b{background:var(--red)}
 .g.a{background:var(--amber-bg)} .g.a b{background:var(--amber)}
 .g.gr{background:var(--green-bg)} .g.gr b{background:var(--green)}
+.g.gy{background:#f1f5f9} .g.gy b{background:#64748b}
 .pill{display:inline-block;color:#fff;font-size:13px;font-weight:700;border-radius:5px;padding:1px 9px;white-space:nowrap}
-.pill.r{background:var(--red)}.pill.a{background:var(--amber)}.pill.gr{background:var(--green)}
+.pill.r{background:var(--red)}.pill.a{background:var(--amber)}.pill.gr{background:var(--green)}.pill.gy{background:#64748b}
 
 /* 표 */
 table{width:100%;border-collapse:collapse;margin:8px 0 16px;font-size:15px;break-inside:auto}
@@ -110,7 +111,7 @@ table.src td:nth-child(2){width:34%}
 .speed li b{font-variant-numeric:tabular-nums}
 
 /* 소리 */
-.sounds{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:8px 0 12px}
+.sounds{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:8px 0 12px}
 .sounds div{border:1px solid var(--line);border-radius:10px;padding:12px 14px;font-size:14.5px;break-inside:avoid}
 .sounds div .pill{margin-bottom:6px}
 
@@ -297,6 +298,7 @@ footer{margin-top:24px;background:var(--navy);color:#c8d6ea;padding:22px 56px;fo
     <div class="g r"><b>위험</b><strong>도로 폭 2m 이하</strong><small>브리핑에 빨강으로 표시</small></div>
     <div class="g a"><b>경계</b><strong>도로 폭 3m 이하</strong><small>브리핑에 노랑으로 표시</small></div>
     <div class="g gr"><b>관심</b><strong>도로 폭 4m 이하</strong><small>브리핑에 초록으로 표시</small></div>
+    <div class="g gy"><b>확인 필요</b><strong>자료와 사진이 크게 다름</strong><small>지도에 회색으로 표시</small></div>
   </div>
   <p>오른쪽 스피커 버튼으로 경고음을 켜고 끕니다. 켜져 있으면 파란색으로 보입니다.</p>
 
@@ -316,6 +318,15 @@ footer{margin-top:24px;background:var(--navy);color:#c8d6ea;padding:22px 56px;fo
     <b class="t">위성 값은 참고용입니다</b>
     <p>AI가 같은 사진을 5번 읽어 3번 이상 값이 서로 맞을 때만 숫자를 보여 줍니다. AI가 읽은 값이라 틀릴 수 있습니다. 위성 자료가 없는 도로는 공공데이터 한 줄만 나옵니다. 판단은 사람이 합니다.</p>
   </div>
+
+  <h3>회색 표시: 자료와 사진이 크게 다른 곳</h3>
+  <p>도로 폭 자료는 사람이 입력한 값이라 실제와 다를 때가 있습니다. 예) 입구는 4m가 넘는데 산길 끝까지 한 값(1.2m)으로 적힌 길. 출동경로의 좁은 구간은 AI가 항공사진을 5번 읽어 자료와 맞춰 봅니다. 3번 이상 같은 값이 나왔고 그 값이 자료보다 <b>1.5m 넘게 넓으면</b> 빨강·노랑 표시를 <b>회색 "크게 다름, 현장 확인 필요"</b>로 바꿉니다.</p>
+  <ul class="check">
+    <li>회색 구간은 경고음이 울리지 않습니다. 그 구간의 급코너 경고와 주행 중 도로폭 경고도 함께 꺼집니다. 지도에서 지우지는 않으니 진입 전에 확인하세요.</li>
+    <li>차이가 1.5m 안쪽이면 경고는 그대로 두고 말풍선에 사진 값만 적습니다. 사진이 자료보다 좁게 나오거나 나무에 가려 읽지 못하면 경고를 그대로 둡니다.</li>
+    <li>경로가 같은 좁은 길을 300m 넘게 따라가면 앞쪽 세 곳을 읽습니다. 입구만 넓고 안쪽이 좁으면 경고를 실제로 좁아지는 곳으로 옮깁니다. 말풍선에 "진입 Nm 넓음"으로 나옵니다.</li>
+    <li>지금 안내 중인 경로에서 차보다 앞에 남은 좁은 구간을 가까운 곳부터 읽습니다(한 경로에 최대 10곳). 결과는 몇 초 뒤에 붙으므로 출발 직후 첫 경고는 자료 기준으로 나올 수 있습니다. 한 번 읽은 곳은 저장해 다음 출동부터 바로 씁니다.</li>
+  </ul>
 </section>
 
 <section id="s5" class="brk">
@@ -370,7 +381,7 @@ footer{margin-top:24px;background:var(--navy);color:#c8d6ea;padding:22px 56px;fo
 
   <h3>농로 확인 필요</h3>
   <p>경로가 OpenStreetMap에 <b>농로로 표시된 길을 60m 이상</b> 지나는데 그 자리에 도로 폭 자료가 없으면, 지도와 목록에 <b>농로 확인 필요 / 폭 자료 없음</b>이 노랑(경계)으로 나옵니다.</p>
-  <p>고속도로 선 40m 안은 옆 서비스도로가 농로로 잡히는 일이 많아 표시하지 않습니다. 단 목적지 앞 600m는 진입 전 확인이 필요해서 그대로 표시합니다.</p>
+  <p>고속도로 선 40m 안은 옆 서비스도로가 농로로 잡히는 일이 많아 표시하지 않습니다. 경로가 국도 위를 달리는 동안에도 그 아래나 옆을 지나는 농로는 표시하지 않습니다. 단 목적지 앞 600m는 진입 전 확인이 필요해서 그대로 표시합니다.</p>
   <div class="note warn">
     <b class="t">읽는 법</b>
     <p>폭을 알려 주는 표시가 아니라 폭 자료가 없는 길이라는 신호입니다. 포장된 길도 농로로 표시될 수 있고, 지도에 없는 농로는 알리지 못합니다. 진입 전에 현장에서 확인하세요.</p>
@@ -437,8 +448,9 @@ footer{margin-top:24px;background:var(--navy);color:#c8d6ea;padding:22px 56px;fo
     <div><span class="pill r">위험</span><br>높은 소리로 짧게 <b>4번</b> + 화면 가운데 팝업</div>
     <div><span class="pill a">경계</span><br>낮은 소리로 길게 <b>2번</b> + 화면 가운데 팝업</div>
     <div><span class="pill gr">관심</span><br>소리 없이 화면에만 표시</div>
+    <div><span class="pill gy">확인 필요</span><br>소리 없이 화면에만 회색으로 표시</div>
   </div>
-  <p>같은 경고는 5초 안에 다시 울리지 않고, 위험이 아닌 경고는 앞 경고음 뒤 2.5초 안에는 울리지 않습니다.</p>
+  <p>같은 경고는 5초 안에 다시 울리지 않고, 위험이 아닌 경고는 앞 경고음 뒤 2.5초 안에는 울리지 않습니다. 경로를 벗어나 다시 찾아도 이미 알린 구간은 다시 울리지 않습니다.</p>
 </section>
 
 <section id="s6" class="brk">
@@ -597,6 +609,8 @@ footer{margin-top:24px;background:var(--navy);color:#c8d6ea;padding:22px 56px;fo
     <li>낮은 통로 높이는 한국도로공사 자료 기준이라 실제 표지판과 다를 수 있습니다. 우회 경로는 비교 자료일 뿐이고 어느 길로 갈지는 대원이 판단합니다.</li>
     <li>고속도로와 인접한 농로, 분기점(JC) 램프, 높이가 다른 도로가 겹치는 곳에서는 농로 주의나 옆 도로 경고가 나올 수 있습니다. 반대로 고속도로와 200m 넘게 나란히 달리는 일반 도로는 도로폭 경고가 빠질 수 있습니다.</li>
     <li>위성 폭은 일부 도로에만 있고 AI가 읽은 참고값이라 틀릴 수 있습니다. 숫자가 없거나 측정불가이면 공공데이터와 현장 확인을 따르세요.</li>
+    <li>회색 "크게 다름" 표시도 AI가 사진을 읽은 결과라 틀릴 수 있습니다. 경고음이 없어도 진입 전에 현장을 확인하세요.</li>
+    <li>실내나 터널처럼 정밀 GPS가 잡히지 않으면 일반 위치(오차가 큼)를 대신 씁니다. 정밀 신호가 다시 잡히면 자동으로 정밀 위치로 돌아갑니다.</li>
     <li>좁은 도로 폭과 건물, 소방용수시설 위치는 실제와 다를 수 있습니다. 용수시설 거리는 직선거리라 담이나 건물에 막히면 실제 거리는 더 깁니다.</li>
     <li>브리핑의 특정소방대상물과 다중이용업소는 이름이 정확히 같을 때만 뜹니다. 안 뜬다고 해서 대상이 아니라는 뜻은 아닙니다.</li>
     <li>문화재 마커는 대표 좌표 기준이라 실제 건물 위치와 다를 수 있습니다. 목조 문화유산은 화재 확산과 진입 방법을 사전에 확인하세요.</li>

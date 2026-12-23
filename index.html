@@ -1540,13 +1540,19 @@
     // ===== 위성 폭 참고 (width_ref.json) =====
     //  도로 조각마다 지적도 폭 / 위성 측정 폭을 미리 저장한 자료. 참고용이며 경고 등급 색은 바꾸지 않고, 팝업 문구와 우회 점수에만 반영
     //  진입 주의: 위성 안정 + 위성 3m 이하 + 지적 3m 이하(면적 30㎡ 이상), 또는 사진 판독 포장 폭 3m 이하 / 확인 필요: 둘 중 하나만 3m 이하
-    let widthRef = null, widthRefP = null;
+    let widthRef = null, widthRefP = null, farmRef = [];
     function loadWidthRef() {
       if (!widthRefP) widthRefP = fetch('./width_ref.json').then(r => r.ok ? r.json() : null).then(j => {
         if (!j || !Array.isArray(j.rows)) return null;
         const a = j.rows.map(r => ({ lng: r[0], lat: r[1], b: r[2], jw: r[3], ja: r[4], sw: r[5], st: r[6], photo: false }));
-        (j['사진판독'] || []).forEach(p => { if (p['판정'] === '포장 폭 확인' && !/재확인/.test(p['메모'] || '') && isFinite(p['폭m'])) a.push({ lng: p.lng, lat: p.lat, b: null, w: p['폭m'], photo: true }); });
-        widthRef = a; return a;
+        const fr = [];
+        (j['사진판독'] || []).forEach(p => {
+          if (!isFinite(p['폭m']) || /재확인/.test(p['메모'] || '')) return;
+          // 농로(행안부 폭 자료 없는 OSM 농로) 사진 판독은 농로 경고에만 씀 (행안부 도로 조각 판정에는 넣지 않음)
+          if (p['대상'] === '농로') { if (/폭 확인/.test(p['판정'] || '')) fr.push({ lng: p.lng, lat: p.lat, w: p['폭m'], dirt: p['판정'] === '흙길 폭 확인' }); return; }
+          if (p['판정'] === '포장 폭 확인') a.push({ lng: p.lng, lat: p.lat, b: null, w: p['폭m'], photo: true });
+        });
+        widthRef = a; farmRef = fr; return a;
       }).catch(() => { widthRefP = null; return null; });
       return widthRefP;
     }
@@ -1881,7 +1887,7 @@
       const isLowSpeed = kmh < LOW_SPEED_KMH;
       const isHighSpeed = kmh >= HIGH_SPEED_KMH;
       const fast = kmh >= FAST_KMH;
-      const segs = nearbySegs(lat, lng, AHEAD_DIST + CORRIDOR_M);
+      const segs = nearbySegs(lat, lng, AHEAD_DIST + CORRIDOR_M).filter(sg => !satAiQuietSeg(sg));   // AI 사진상 크게 넓은 구간은 빼고 판정
 
       let nearest = null, nd = Infinity;
       segs.forEach(sg => { const d = segDist(sg, lat, lng, kx, ky); if (d < nd) { nd = d; nearest = sg; } });
@@ -2659,21 +2665,31 @@
     function heliAirOpen() { return !!heliAirEl && heliAirEl.style.display !== 'none'; }
     function heliAirRefresh() { if (heliAirOpen()) openHeliAir(); }   // 목적지를 새로 검색하면 비교 칸 갱신
 
-    function startWatch(high) {
-      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
-      watchId = navigator.geolocation.watchPosition(onPosition, err => {
+    // 정밀 GPS는 끄지 않고 계속 기다림. 정밀 신호가 안 잡히는 동안만 일반 위치를 같이 받고, 정밀이 다시 잡히면 일반 위치는 끔
+    let gpsLowId = null, gpsHighAt = 0;
+    const GPS_LOW_AFTER_MS = 15000;   // 정밀 위치가 이 시간 넘게 안 오면 일반 위치를 씀
+    function startWatch() {
+      const G = navigator.geolocation;
+      if (watchId !== null) G.clearWatch(watchId);
+      if (gpsLowId !== null) { G.clearWatch(gpsLowId); gpsLowId = null; }
+      const permDenied = () => setBanner('danger', '위치 권한이 허용되지 않았습니다', '도로 폭 실시간 감시를 위해 브라우저 설정에서 위치 권한을 허용해 주세요 (지도·검색·대장 조회는 이용 가능)', true);
+      watchId = G.watchPosition(pos => {
+        gpsHighAt = Date.now();
+        if (gpsLowId !== null) { G.clearWatch(gpsLowId); gpsLowId = null; }
+        onPosition(pos);
+      }, err => {
         if (simActive) return;
-        if (err.code === 1) {
-          setBanner('danger', '위치 권한이 허용되지 않았습니다', '도로 폭 실시간 감시를 위해 브라우저 설정에서 위치 권한을 허용해 주세요 (지도·검색·대장 조회는 이용 가능)', true);
-          return;
-        }
-        if (high) {
-          setBanner('', '정밀 GPS 신호 수신 대기 중...', '실내에서는 정확도가 낮을 수 있어 일반 위치로 전환합니다');
-          startWatch(false);
-          return;
-        }
-        setBanner('danger', '현재 위치를 수신하지 못했습니다', (err.code === 2 ? '기기 위치 신호 없음' : '위치 수신 시간 초과') + ' / 지도 검색·대장 조회는 계속 이용 가능', true);
-      }, { enableHighAccuracy: high, maximumAge: 1000, timeout: high ? 10000 : 20000 });
+        if (err.code === 1) { permDenied(); return; }
+        if (gpsLowId !== null) return;   // 이미 일반 위치를 같이 받는 중
+        setBanner('', '정밀 GPS 신호 수신 대기 중...', '실내에서는 정확도가 낮을 수 있어 일반 위치를 같이 씁니다 (정밀 신호가 잡히면 다시 정밀로)');
+        gpsLowId = G.watchPosition(pos => {
+          if (Date.now() - gpsHighAt > GPS_LOW_AFTER_MS) onPosition(pos);
+        }, e2 => {
+          if (simActive) return;
+          if (e2.code === 1) { permDenied(); return; }
+          if (Date.now() - gpsHighAt > GPS_LOW_AFTER_MS) setBanner('danger', '현재 위치를 수신하지 못했습니다', (e2.code === 2 ? '기기 위치 신호 없음' : '위치 수신 시간 초과') + ' / 지도 검색·대장 조회는 계속 이용 가능', true);
+        }, { enableHighAccuracy: false, maximumAge: 1000, timeout: 20000 });
+      }, { enableHighAccuracy: true, maximumAge: 1000, timeout: 10000 });
     }
 
     // ===== 주소/장소 검색 =====
@@ -3493,6 +3509,7 @@
       await loadCulverts();
       await loadHwKm();
       try { await ensureOsmTiles(path); } catch (e) {}
+      try { await ensureNrTiles(path); } catch (e) {}
       await getWideIndex();
       let minLat = 90, maxLat = -90, minLng = 180, maxLng = -180;
       for (const p of path) {
@@ -3704,8 +3721,89 @@
       return any ? mask : null;
     }
 
+    // ===== 국도 위 구간 (국도중심선 2025-08, nr/n_{격자}.json) =====
+    //  경로가 국도중심선 10m 안을 국도와 같은 방향(25도 이내)으로 150m 이상 이어서 달리는 구간 = 국도 위. 그 구간의 농로 경고는 해당이 없음
+    //  (국도 밑·옆을 지나는 OSM 농로 때문에 생기는 오경보를 막음. 국도에서 벗어나 나란한 농로로 실제 들어가면 10m 밖이라 이 구간에서 빠지므로 경고는 그대로)
+    //  자료가 없거나 못 받은 격자는 거르지 않음
+    const NR_ON_DIST_M = 10, NR_ON_ALIGN_DEG = 25, NR_ON_RUN_M = 150, NR_GAP_M = 20;
+    let nrIdx = null;
+    const nrTiles = new Map();   // key -> [{n, g, b}] / null(받는 중·실패)
+    async function ensureNrTiles(path) {
+      if (!nrIdx) {
+        try { const r = await fetch('./nr/index.json'); nrIdx = r.ok ? new Set((await r.json()).keys) : new Set(); }
+        catch (e) { nrIdx = new Set(); }
+      }
+      if (!nrIdx.size || !Array.isArray(path) || !path.length) return;
+      let w = 999, s = 999, e = -999, n = -999;
+      for (const p of path) { if (p.lng < w) w = p.lng; if (p.lng > e) e = p.lng; if (p.lat < s) s = p.lat; if (p.lat > n) n = p.lat; }
+      const jobs = [];
+      for (let ix = Math.floor((w - 0.01) / TILE); ix <= Math.floor((e + 0.01) / TILE); ix++) for (let iy = Math.floor((s - 0.01) / TILE); iy <= Math.floor((n + 0.01) / TILE); iy++) {
+        const key = ix + '_' + iy;
+        if (!nrIdx.has(key) || nrTiles.has(key)) continue;
+        nrTiles.set(key, null);
+        jobs.push(fetch('./nr/n_' + key + '.json').then(r => r.ok ? r.json() : null).then(ls => {
+          if (!ls) { nrTiles.delete(key); return; }
+          ls.forEach(o => {
+            let px = o.g[0], py = o.g[1]; o.g[0] = px / 1e5; o.g[1] = py / 1e5;
+            for (let i = 2; i < o.g.length; i += 2) { px += o.g[i]; py += o.g[i + 1]; o.g[i] = px / 1e5; o.g[i + 1] = py / 1e5; }
+            let a = 999, b = 999, c = -999, d = -999; for (let i = 0; i < o.g.length; i += 2) { if (o.g[i] < a) a = o.g[i]; if (o.g[i] > c) c = o.g[i]; if (o.g[i + 1] < b) b = o.g[i + 1]; if (o.g[i + 1] > d) d = o.g[i + 1]; } o.b = [a, b, c, d];
+          });
+          nrTiles.set(key, ls);
+        }).catch(() => { nrTiles.delete(key); }));
+      }
+      if (jobs.length) await Promise.allSettled(jobs);
+    }
+    // 이 점이 국도중심선 10m 안에 있고 진행 방향이 국도와 나란한지
+    function nrOnAt(p) {
+      const ls = nrTiles.get(tileKey(p.lng, p.lat));
+      if (!ls) return false;
+      const ky = 110540, kx = 111320 * Math.cos(toRad(p.lat)), pad = 0.00015;
+      for (const o of ls) {
+        if (p.lng < o.b[0] - pad || p.lng > o.b[2] + pad || p.lat < o.b[1] - pad || p.lat > o.b[3] + pad) continue;
+        for (let i = 0; i + 3 < o.g.length; i += 2) {
+          const ax = (o.g[i] - p.lng) * kx, ay = (o.g[i + 1] - p.lat) * ky, bx = (o.g[i + 2] - p.lng) * kx, by = (o.g[i + 3] - p.lat) * ky;
+          const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy;
+          if (L <= 0) continue;
+          const t = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L));
+          if (Math.hypot(ax + t * dx, ay + t * dy) > NR_ON_DIST_M) continue;
+          const sd = (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360;
+          if (Math.min(angDiff(p.dir, sd), angDiff(p.dir, sd + 180)) <= NR_ON_ALIGN_DEG) return true;
+        }
+      }
+      return false;
+    }
+    // 경로 점마다 국도 위 구간이면 1. 국도 자료를 하나도 못 받았으면 null
+    function nrOnMask(points) {
+      if (!points.length || ![...nrTiles.values()].some(v => v)) return null;
+      const mask = new Uint8Array(points.length);
+      let runStart = -1, runEnd = -1, lastCum = -1e9, any = false;
+      const flush = () => {
+        if (runStart >= 0 && points[runEnd].cumDist - points[runStart].cumDist >= NR_ON_RUN_M) {
+          for (let k = runStart; k <= runEnd; k++) mask[k] = 1;
+          any = true;
+        }
+        runStart = -1;
+      };
+      for (let i = 0; i < points.length; i++) {
+        const p = points[i];
+        if (p.cumDist - lastCum < 10 && i !== points.length - 1) continue;
+        lastCum = p.cumDist;
+        if (nrOnAt(p)) {
+          if (runStart >= 0 && p.cumDist - points[runEnd].cumDist > NR_GAP_M) flush();
+          if (runStart < 0) runStart = i;
+          runEnd = i;
+        } else if (runStart >= 0 && p.cumDist - points[runEnd].cumDist > NR_GAP_M) flush();
+      }
+      flush();
+      return any ? mask : null;
+    }
+    function orMask(a, b) {
+      if (!a) return b; if (!b) return a;
+      const m = new Uint8Array(a.length); for (let i = 0; i < a.length; i++) m[i] = a[i] | b[i]; return m;
+    }
+
     // 농로 확인 필요: 경로가 OSM 농로 위를 60m 이상 지나는데 그 자리에 행안부 도로 자료(폭)가 없으면 알림
-    // 폭은 모르는 길이라는 신호일 뿐이며, 고속도로 위 구간은 제외. 우회 점수에는 넣지 않음
+    // 폭은 모르는 길이라는 신호일 뿐이며, 고속도로 위·국도 위 구간은 제외. 우회 점수에는 넣지 않음
     const FARM_MIN_M = 60, FARM_ON_M = 10, FARM_ROAD_M = 12, FARM_WIDE_M = 20, FARM_JOIN_M = 150;   // FARM_WIDE_M: 큰길(4m 초과) 중심선에서 이 거리 안이면 큰길 위 경로로 보고 농로 경고를 내지 않음 (중앙분리대 있는 넓은 길은 중심선과 차로가 멀 수 있음)
     function onOsmFarm(p, ws) {
       const ky = 110540, kx = 111320 * Math.cos(toRad(p.lat));
@@ -3735,18 +3833,36 @@
         if (!ws || !ws.length) continue;
         if (!onOsmFarm(p, ws) || hasRoadData(p)) continue;
         if (p.cumDist < pts[pts.length - 1].cumDist - 600 && hwNearAny(p.lat, p.lng, 40)) continue;   // 고속도로 선 40m 안은 옆 서비스도로 때문에 농로로 잡히는 일이 많아 제외 (목적지 앞 600m는 진입 전 확인이 필요해서 제외하지 않음)
-        if (cur && p.cumDist - cur.end <= FARM_JOIN_M) { cur.end = p.cumDist; cur.n++; }
-        else { cur = { end: p.cumDist, n: 1, pt: p }; runs.push(cur); }
+        if (cur && p.cumDist - cur.end <= FARM_JOIN_M) { cur.end = p.cumDist; cur.n++; cur.i1 = i; }
+        else { cur = { end: p.cumDist, n: 1, pt: p, i0: i, i1: i }; runs.push(cur); }
       }
-      return runs.filter(r => r.n * 10 >= FARM_MIN_M).slice(0, 3).map(r => ({
-        kind: 'spot', farm: true, cls: 'warn',
-        lat: r.pt.lat, lng: r.pt.lng,
-        distFromStart: Math.round(r.pt.cumDist),
-        rn: '농로 확인 필요', bt: 0,
-        title: '농로 확인 필요 / 폭 자료 없음',
-        sub: `출발 기준 약 ${(r.pt.cumDist / 1000).toFixed(1)}km / 진입 전 확인`,
-        badge: `${fmtDist(r.pt.cumDist)} / 농로 확인`
-      }));
+      return runs.filter(r => r.n * 10 >= FARM_MIN_M).slice(0, 3).map(r => {
+        const ph = farmPhotoW(pts, r.i0, r.i1);
+        const wTxt = ph ? `사진상 폭 약 ${ph.w.toFixed(1)}m${ph.dirt ? '(흙길)' : ''}` : '폭 자료 없음';
+        return {
+          kind: 'spot', farm: true, cls: 'warn',
+          lat: r.pt.lat, lng: r.pt.lng,
+          distFromStart: Math.round(r.pt.cumDist),
+          rn: '농로 확인 필요', bt: 0, photoW: ph ? ph.w : null,
+          title: '농로 확인 필요 / ' + wTxt,
+          sub: `출발 기준 약 ${(r.pt.cumDist / 1000).toFixed(1)}km / 진입 전 확인` + (ph ? ' / 항공사진 눈 판독 참고값(±0.5m)' : ''),
+          badge: `${fmtDist(r.pt.cumDist)} / 농로 확인` + (ph ? `<br>사진상 약 ${ph.w.toFixed(1)}m` : '')
+        };
+      });
+    }
+    // 농로 경고 구간(경로 점 i0~i1) 25m 안에 있는 농로 사진 판독 폭 중 가장 좁은 값. 없으면 null
+    function farmPhotoW(pts, i0, i1) {
+      if (!farmRef || !farmRef.length) return null;
+      let out = null;
+      for (let i = i0; i <= i1; i += 2) {
+        const p = pts[i];
+        for (const r of farmRef) {
+          if (Math.abs(r.lat - p.lat) > 0.0003 || Math.abs(r.lng - p.lng) > 0.0004) continue;
+          if (dist(r.lat, r.lng, p.lat, p.lng) > 25) continue;
+          if (!out || r.w < out.w) out = r;
+        }
+      }
+      return out;
     }
     function analyzeRouteBottlenecks(path) {
       // 차종 미선택이면 가장 큰 차(고가·굴절) 기준으로 판정
@@ -3963,7 +4079,7 @@
       // 5) 낮은 통로(고속도로 밑 암거): 경로가 지나는 통로 중 차 전고보다 낮거나 빠듯한 곳
       try { const cvPts = interpolateRoutePoints(path, 5); const cvMask = hwOnMask(cvPts); culvertHazards(cvMask ? cvPts.filter((_, k) => !cvMask[k]) : cvPts, v, vName).forEach(h => hazards.push(h)); } catch (e) { console.warn('낮은 통로 판정 오류', e); }
       // 6) 농로 확인 필요: 도로 폭 자료 없이 OSM 농로 위를 60m 이상 지나는 곳
-      try { const fpts = interpolateRoutePoints(path, 5); farmHazards(fpts, hwOnMask(fpts)).forEach(h => hazards.push(h)); } catch (e) { console.warn('농로 판정 오류', e); }
+      try { const fpts = interpolateRoutePoints(path, 5); farmHazards(fpts, orMask(hwOnMask(fpts), nrOnMask(fpts))).forEach(h => hazards.push(h)); } catch (e) { console.warn('농로 판정 오류', e); }
 
       // 같은 도로의 연속된 조각은 대표 1개로 통합 (더 위험한 쪽 내용으로 표시)
       const roads = hazards.filter(h => h.kind === 'road').sort((a, b) => a.distFromStart - b.distFromStart);
@@ -4018,6 +4134,7 @@
       const ROAD_LEAD_M = 50;
       for (const h of merged) {
         const target = Math.max(0, h.distFromStart - ROAD_LEAD_M);
+        { let at = null; for (const p of points) { at = p; if (p.cumDist >= h.distFromStart + 10) break; } if (at) { h.atLat = at.lat; h.atLng = at.lng; } }   // AI 사진 판독용: 좁은 구간 안쪽(시작 10m 뒤) 좌표는 따로 둠
         let best = points[0];
         for (const p of points) { if (p.cumDist <= target) best = p; else break; }
         if (best) { h.lat = best.lat; h.lng = best.lng; }
@@ -4051,8 +4168,257 @@
       return out;
     }
 
+    // ===== 출동 때 AI 사진 판독으로 자료 폭 맞춰 보기 =====
+    // 행안부 폭은 사람이 넣은 값이라 틀릴 수 있고, AI 사진 판독도 틀릴 수 있다. 둘이 맞으면 믿을 만, 다르면 두 값을 같이 보여 주고 확인 필요.
+    // 경고 등급은 AI 결과로 절대 낮추지 않는다(표시만 덧붙임). 한 경로에 3곳까지, 같은 곳(약 10m)은 휴대폰에 저장해 다시 묻지 않음.
+    const SAT_AI_URL = ROUTE_API_BASE.replace(/\/route$/, '/sat-width');
+    const SAT_TILE_PROXY = 'https://mxm4qpy3brd0bl1f.cx7.lambda-web.ap-northeast-2.on.aws/';
+    const SAT_AI_MAX = 10, SAT_AI_KEEP_MS = 90 * 864e5, SAT_AI_STORE = 'satAi_v1';
+    let satAiOff = false;
+    const satAiBusy = new Map();
+    const satAiKey = (lat, lng) => lat.toFixed(4) + ',' + lng.toFixed(4);
+    function satAiLoad() { try { return JSON.parse(localStorage.getItem(SAT_AI_STORE) || '{}'); } catch (e) { return {}; } }
+    function satAiSave(k, v) {
+      try {
+        const all = satAiLoad(), now = Date.now();
+        for (const q in all) if (!(now - all[q].t < SAT_AI_KEEP_MS)) delete all[q];
+        all[k] = v; localStorage.setItem(SAT_AI_STORE, JSON.stringify(all));
+      } catch (e) {}
+    }
+    const SAT_AI_FAR = 1.5;      // 사진이 자료보다 이만큼(m) 넘게 넓게 읽히면 '크게 다름' (5번 중 3번 이상 일치한 값만)
+    const SAT_AI_LONG_M = 300;   // 경로가 같은 좁은 도로를 이만큼 넘게 따라가면 '긴 조각': 앞쪽 여러 곳(10/60/110m)을 읽음
+    function satAiTarget(hz) { return (hz.kind === 'road' && (hz.cls === 'danger' || hz.cls === 'warn' || hz.gray || hz.aiMoved) && hz.bt > 0) || hz.farm; }
+    // 결과를 경고에 붙임: aiTxt(창 안 설명), aiBadge(마커 아래 한 줄). title은 그대로(음성 안내 길이 유지)
+    // 크게 다르면(짧은 조각만) 빨강·노랑을 회색 '확인 필요'로 바꿈: 등급은 관심으로 내려 경고음이 안 울림. 지도에서 지우지는 않음
+    function satAiApply(hz, a) {
+      hz.ai = a;
+      const w = a.w != null ? a.w.toFixed(1) + 'm' : null;
+      if (a.s === '비포장') { hz.aiTxt = 'AI 사진 판독: 비포장(흙길)으로 보임'; hz.aiBadge = '<br>사진 흙길'; return; }
+      if (hz.farm) {
+        hz.aiTxt = w ? `AI 사진 판독: 약 ${w} (도로폭 자료 없음, 사진만으로 본 값)` : 'AI 사진 판독: 확인 불가(가림·흐림)';
+        hz.aiBadge = w ? `<br>AI 약 ${w}` : ''; return;
+      }
+      const d = hz.bt.toFixed(1) + 'm';
+      if (a.c === 'wider' && a.w - hz.bt > SAT_AI_FAR && !hz.aiLong) {
+        if (!hz.gray) { hz.gray = true; hz.origCls = hz.cls; hz.cls = 'caution'; }
+        hz.aiTxt = `자료 ${d} / AI 사진 판독 약 ${w} / 크게 다름, 현장 확인 필요(경고음 끔, 원래 ${TIERS[hz.origCls] ? TIERS[hz.origCls].name : ''})`;
+        hz.aiBadge = `<br>사진 ${w} 크게 다름`; return;
+      }
+      if (a.c === 'same') { hz.aiTxt = `자료 ${d} / AI 사진 판독 약 ${w} / 서로 일치`; hz.aiBadge = '<br>사진도 일치'; }
+      else if (a.c === 'narrower') { hz.aiTxt = `자료 ${d} / AI 사진 판독 약 ${w} / 사진이 더 좁음, 확인 필요`; hz.aiBadge = `<br>사진 ${w} 더 좁음`; }
+      else if (a.c === 'wider') { hz.aiTxt = `자료 ${d} / AI 사진 판독 약 ${w} / 사진이 더 넓음, 확인 필요(경고는 자료 기준 유지)`; hz.aiBadge = `<br>사진 ${w} 다름`; }
+      else { hz.aiTxt = `자료 ${d} / AI 사진 판독 불가(가림·흐림)`; hz.aiBadge = ''; }
+    }
+    // 읽을 자리 정하기: 보통은 구간 안쪽 한 곳. 경로가 같은 좁은 도로를 300m 넘게 따라가면 앞쪽 10/60/110m 세 곳
+    function satAiPlan(hz, path) {
+      if (hz._aiPlan) return hz._aiPlan;
+      const one = [{ d: hz.distFromStart + 10, lat: hz.atLat ?? hz.lat, lng: hz.atLng ?? hz.lng }];
+      if (hz.farm || hz.kind !== 'road') return (hz._aiPlan = one);
+      try {
+        const pts = interpolateRoutePoints(path, 10);
+        const onRoad = p => { const kx = 111320 * Math.cos(toRad(p.lat)); return nearbySegs(p.lat, p.lng, 10).some(s => s.rn === hz.rn && Math.abs(s.bt - hz.bt) < 0.01 && segDist(s, p.lat, p.lng, kx, 110540) <= 6); };
+        let i = pts.findIndex(p => p.cumDist >= hz.distFromStart); if (i < 0) return (hz._aiPlan = one);
+        let last = pts[i].cumDist, k = i;
+        for (; k < pts.length && pts[k].cumDist - last <= 30; k++) if (onRoad(pts[k])) last = pts[k].cumDist;   // 30m 넘게 끊기면 끝
+        if (last - hz.distFromStart < SAT_AI_LONG_M) { one.endD = last; return (hz._aiPlan = one); }
+        const at = d => pts.find(p => p.cumDist >= d) || pts[pts.length - 1];
+        const plan = [10, 60, 110].map(o => { const p = at(hz.distFromStart + o); return { d: hz.distFromStart + o, lat: p.lat, lng: p.lng }; });
+        plan.runM = Math.round(last - hz.distFromStart);
+        return (hz._aiPlan = plan);
+      } catch (e) { return (hz._aiPlan = one); }
+    }
+    // 긴 조각: 앞에서부터 2곳 이상 연달아 '크게 넓음'이면 경고를 처음 좁게(또는 못) 읽힌 자리 앞으로 옮김. 아니면 첫 자리 결과를 그대로 붙임
+    // 사진상 넓은 구간(자료와 크게 다름)을 '조용한 구간'으로 기억: 달리면서 울리는 실시간 도로폭 경고와 급코너도 여기서는 끔
+    //  같은 도로명·같은 자료폭의 도로선이 이 구간 경로 15m 안에 있을 때만 해당 (다른 길은 그대로)
+    const satAiQuietZones = [];
+    function satAiQuiet(hz, hazards, path, fromD, toD) {
+      try {
+        const pts = interpolateRoutePoints(path, 10).filter(p => p.cumDist >= fromD && p.cumDist <= toD).map(p => ({ lat: p.lat, lng: p.lng }));
+        if (!pts.length) return;
+        satAiQuietZones.push({ rn: hz.rn, bt: hz.bt, pts });
+        if (satAiQuietZones.length > 200) satAiQuietZones.shift();
+        (hazards || []).forEach(z => {   // 이 구간 안의 급코너(같은 자료폭으로 판정한 것)도 회색으로
+          if (z === hz || z.kind !== 'spot' || z.gray || z.farm || z.culvert || !(Math.abs(z.bt - hz.bt) < 0.01)) return;
+          if (!pts.some(q => dist(q.lat, q.lng, z.lat, z.lng) <= 15)) return;
+          z.gray = true; z.origCls = z.cls; z.cls = 'caution';
+          z.aiTxt = `AI 사진 판독: 이 길이 자료(${hz.bt.toFixed(1)}m)보다 크게 넓어 보여 경고음 끔, 현장 확인 필요`;
+          z.aiBadge = '<br>사진상 넓음';
+        });
+      } catch (e) {}
+    }
+    function satAiQuietSeg(sg) {
+      if (!satAiQuietZones.length || !sg || isNaN(sg.bt)) return false;
+      const la = (sg.y1 + sg.y2) / 2, ln = (sg.x1 + sg.x2) / 2;
+      return satAiQuietZones.some(z => z.rn === sg.rn && Math.abs(z.bt - sg.bt) < 0.01 && z.pts.some(q => dist(q.lat, q.lng, la, ln) <= 15));
+    }
+    function satAiDecide(hz, plan, vals, path, hazards) {
+      if (plan.length < 2) { satAiApply(hz, vals[0]); if (hz.gray) satAiQuiet(hz, hazards, path, hz.distFromStart - 10, (plan.endD ?? hz.distFromStart + 30) + 10); return; }
+      hz.aiLong = true;
+      const wide = v => v && v.c === 'wider' && v.w != null && v.w - hz.bt > SAT_AI_FAR;
+      let n = 0; while (n < vals.length && wide(vals[n])) n++;
+      if (n < 2) { satAiApply(hz, vals[0]); return; }
+      if (hz.aiMoved) return;
+      const newStart = n < plan.length ? Math.round((plan[n - 1].d + plan[n].d) / 2) : plan[n - 1].d + 40;
+      const ws = vals.slice(0, n).map(v => v.w), wMin = Math.min(...ws);
+      try {
+        const pts = interpolateRoutePoints(path, 5), at = d => pts.find(p => p.cumDist >= d) || pts[pts.length - 1];
+        const m = at(Math.max(0, newStart - 50)), inn = at(newStart + 10);
+        hz.lat = m.lat; hz.lng = m.lng; hz.atLat = inn.lat; hz.atLng = inn.lng;
+        const leadM = Math.round(Math.max(0, newStart - m.cumDist) / 10) * 10;
+        hz.badge = `${leadM >= 10 ? '이 앞 ' + leadM + 'm' : '여기부터'} / ${hz.bt.toFixed(1)}m`;
+        hz.lead = leadM >= 10 ? '이 앞 ' + leadM + 'm부터' : '여기부터';
+      } catch (e) {}
+      const enter = Math.round((newStart - hz.distFromStart) / 10) * 10;
+      satAiQuiet(hz, hazards, path, hz.distFromStart - 10, newStart);
+      hz.distFromStart = newStart; hz.aiMoved = true; hz.ai = vals[0];
+      hz.aiTxt = `자료 ${hz.bt.toFixed(1)}m(도로 전체 한 값) / AI 사진 판독: 진입 약 ${enter}m는 약 ${wMin.toFixed(1)}m 이상으로 넓음 / 경고를 좁아지는 곳으로 옮김` + (n >= plan.length ? ' / 그 안쪽은 사진 확인 안 됨' : '');
+      hz.aiBadge = `<br>진입 ${enter}m 넓음`;
+    }
+    // 정사영상 z19를 잘라 판독용 사진(672px, 하늘색 경로선, 분홍 자 A~E 8m 간격·14m·1m 눈금, 가운데 빨간 십자) 만들기
+    async function satAiImage(lat, lng, path) {
+      const Z = 19, T = 256, N = Math.pow(2, Z) * T, S = 3, H = 112, W = 2 * H * S;
+      const gx = x => (x + 180) / 360 * N, gy = y => (1 - Math.asinh(Math.tan(y * Math.PI / 180)) / Math.PI) / 2 * N;
+      const mp = 156543.03392 * Math.cos(lat * Math.PI / 180) / Math.pow(2, Z);
+      const cx0 = gx(lng), cy0 = gy(lat), ox = cx0 - H, oy = cy0 - H;
+      const c = document.createElement('canvas'); c.width = W; c.height = W;
+      const g = c.getContext('2d');
+      const jobs = [];
+      for (let ty = Math.floor(oy / T); ty <= Math.floor((oy + 2 * H) / T); ty++) for (let tx = Math.floor(ox / T); tx <= Math.floor((ox + 2 * H) / T); tx++) {
+        const u = SAT_TILE_PROXY + '?endpoint=' + encodeURIComponent('https://api.vworld.kr/req/wmts/1.0.0/{KEY}/Satellite/' + Z + '/' + ty + '/' + tx + '.jpeg');
+        jobs.push(new Promise(res => { const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => res([im, tx, ty]); im.onerror = () => res(null); im.src = u; }));
+      }
+      const tiles = (await Promise.all(jobs)).filter(Boolean);
+      if (!tiles.length) return null;
+      tiles.forEach(([im, tx, ty]) => g.drawImage(im, (tx * T - ox) * S, (ty * T - oy) * S, T * S, T * S));
+      // 경로 선: 경고 지점에서 앞뒤 70m
+      let k0 = 0, bd = Infinity;
+      path.forEach((p, i) => { const d = dist(p.lat, p.lng, lat, lng); if (d < bd) { bd = d; k0 = i; } });
+      let a = k0, b = k0;
+      while (a > 0 && dist(path[a - 1].lat, path[a - 1].lng, lat, lng) < 70) a--;
+      while (b < path.length - 1 && dist(path[b + 1].lat, path[b + 1].lng, lat, lng) < 70) b++;
+      if (a > 0) a--; if (b < path.length - 1) b++;
+      const px = path.slice(a, b + 1).map(p => [(gx(p.lng) - ox) * S, (gy(p.lat) - oy) * S]);
+      if (px.length < 2) return null;
+      g.lineJoin = 'round'; g.strokeStyle = '#00e5ff'; g.lineWidth = 2; g.beginPath();
+      px.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])); g.stroke();
+      // 선 위 가장 가까운 점에서 s픽셀 앞뒤로 따라간 점과 방향
+      let bi = 1, bt0 = 0, bdd = Infinity;
+      for (let i = 1; i < px.length; i++) {
+        const [ax, ay] = px[i - 1], dx = px[i][0] - ax, dy = px[i][1] - ay, L2 = dx * dx + dy * dy || 1e-9;
+        const t = Math.max(0, Math.min(1, ((W / 2 - ax) * dx + (W / 2 - ay) * dy) / L2)), d = Math.hypot(ax + t * dx - W / 2, ay + t * dy - W / 2);
+        if (d < bdd) { bdd = d; bi = i; bt0 = t; }
+      }
+      const walk = s => {
+        let seg = bi, tt = bt0, rem = Math.abs(s); const dir = s >= 0 ? 1 : -1;
+        for (;;) {
+          const p0 = px[seg - 1], p1 = px[seg], len = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) || 1e-9;
+          const avail = dir > 0 ? (1 - tt) * len : tt * len, last = dir > 0 ? seg >= px.length - 1 : seg <= 1;
+          if (rem <= avail || last) {
+            tt = dir > 0 ? tt + Math.min(rem, avail) / len : tt - Math.min(rem, avail) / len;
+            return { x: p0[0] + (p1[0] - p0[0]) * tt, y: p0[1] + (p1[1] - p0[1]) * tt, tx: (p1[0] - p0[0]) / len, ty: (p1[1] - p0[1]) / len, ok: rem <= avail };
+          }
+          rem -= avail; seg += dir; tt = dir > 0 ? 0 : 1;
+        }
+      };
+      const per = S / mp;   // 1m = per 픽셀(확대 사진 기준)
+      g.font = 'bold 16px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      ['A', 'B', 'C', 'D', 'E'].forEach((ch, n) => {
+        const w = walk((n - 2) * 8 * per);
+        if (!w.ok) return;
+        const nx = -w.ty, ny = w.tx, h = 7 * per;
+        g.strokeStyle = '#ff4fa3'; g.lineWidth = 2; g.beginPath(); g.moveTo(w.x - nx * h, w.y - ny * h); g.lineTo(w.x + nx * h, w.y + ny * h); g.stroke();
+        g.lineWidth = 1.5; g.beginPath();
+        for (let m = -7; m <= 7; m++) { const u = m * per, tl = m % 5 === 0 ? 7 : 4; g.moveTo(w.x + nx * u - w.tx * tl, w.y + ny * u - w.ty * tl); g.lineTo(w.x + nx * u + w.tx * tl, w.y + ny * u + w.ty * tl); }
+        g.stroke();
+        const lx = w.x + nx * (h + 14), ly = w.y + ny * (h + 14);
+        g.lineWidth = 3; g.strokeStyle = '#000'; g.strokeText(ch, lx, ly); g.fillStyle = '#fff'; g.fillText(ch, lx, ly);
+      });
+      g.strokeStyle = '#ff1a1a'; g.lineWidth = 3; g.beginPath(); g.moveTo(W / 2 - 9, W / 2); g.lineTo(W / 2 + 9, W / 2); g.moveTo(W / 2, W / 2 - 9); g.lineTo(W / 2, W / 2 + 9); g.stroke();
+      try { return { img: c.toDataURL('image/jpeg', 0.88).split(',')[1], mpp: mp / S }; } catch (e) { return null; }
+    }
+    // 저장해 둔 결과는 마커 그리기 전에 바로 붙임 (회색으로 바뀐 경고가 있으면 순서를 다시 맞춤)
+    function satAiApplyCached(hazards, path) {
+      if (!Array.isArray(hazards) || !Array.isArray(path) || path.length < 2) return;
+      const all = satAiLoad(), now = Date.now();
+      let changed = false;
+      hazards.forEach(hz => {
+        if (hz.ai || !satAiTarget(hz)) return;
+        const plan = satAiPlan(hz, path);
+        const vals = plan.map(q => { const v = all[satAiKey(q.lat, q.lng)]; return v && now - v.t < SAT_AI_KEEP_MS ? v : null; });
+        if (vals.every(Boolean)) { satAiDecide(hz, plan, vals, path, hazards); changed = true; }
+      });
+      if (changed) hazards.sort((a, b) => (RANK[a.cls] - RANK[b.cls]) || (a.distFromStart - b.distFromStart));
+    }
+    // 한 자리 판독: 서버의 전국 공유 저장을 먼저 묻고(사진 없이), 없으면 사진을 만들어 보냄
+    function satAiOne(q, hz, path) {
+      const k = satAiKey(q.lat, q.lng);
+      let job = satAiBusy.get(k);
+      if (job) return job;
+      job = (async () => {
+        const base = { lat: +q.lat.toFixed(5), lng: +q.lng.toFixed(5), name: hz.farm ? '' : hz.rn, dataW: hz.farm ? 0 : hz.bt };
+        const ask = async extra => { const r = await fetch(SAT_AI_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({}, base, extra)) }); return r.json().catch(() => null); };
+        let j = await ask({});
+        if (j && !j.ok && j.error === 'need_img') {
+          const im = await satAiImage(q.lat, q.lng, path);
+          if (!im) return null;
+          j = await ask({ img: im.img, mpp: im.mpp });
+        }
+        if (!j || !j.ok) { if (j && /key_missing|origin_not_allowed/.test(j.error || '')) satAiOff = true; return null; }
+        const v = { w: j.r.width_m, s: j.r.surface, c: j.r.check, t: Date.now() };
+        satAiSave(k, v);
+        return v;
+      })().catch(() => null).finally(() => setTimeout(() => satAiBusy.delete(k), 1000));
+      satAiBusy.set(k, job);
+      return job;
+    }
+    // 지금 차가 경로의 어디쯤인지(출발점부터 m). 위치가 없거나 경로에서 100m 넘게 떨어져 있으면 0(출발 전)
+    function satAiPosD(path) {
+      try {
+        if (!lastPos) return 0;
+        const pts = interpolateRoutePoints(path, 10);
+        let bd = 1e9, bc = 0;
+        for (const p of pts) { const d = dist(lastPos[0], lastPos[1], p.lat, p.lng); if (d < bd) { bd = d; bc = p.cumDist; } }
+        return bd <= 100 ? bc : 0;
+      } catch (e) { return 0; }
+    }
+    // 경고 하나 판독: 자리(긴 조각은 3자리)마다 묻고, 결과를 붙인 뒤 지금 경로가 그대로면 다시 그림
+    async function satAiDo(hz, path, hazards) {
+      const plan = satAiPlan(hz, path);
+      const vals = await Promise.all(plan.map(q => satAiOne(q, hz, path)));
+      if (hz.ai || !vals[0]) return;
+      satAiDecide(hz, plan, vals.map(v => v || null), path, hazards);
+      if (activeRouteHazards === hazards && activeRouteData) {
+        hazards.sort((a, b) => (RANK[a.cls] - RANK[b.cls]) || (a.distFromStart - b.distFromStart));
+        renderRouteOnMap(activeRouteData.path, hazards, false);
+      }
+    }
+    // 좁은 길 경고(행안부 도로·농로) 중 현재 위치보다 앞에 남은 것을 가까운 것부터 2곳씩 차례로 읽음 (한 경로 최대 10곳, 급코너는 안 읽음)
+    // 중간에 경로를 바꾸거나 다시 찾아도 이미 지나온 경고에는 판독을 쓰지 않음. 경로가 바뀌면 이전 경로 읽기는 멈춤
+    let satAiRun = null;
+    function satAiRoute(path, hazards) {
+      if (satAiOff || !navigator.onLine || !Array.isArray(path) || path.length < 2 || !Array.isArray(hazards)) return;
+      if (satAiRun === hazards) return;   // 이 경로는 이미 읽는 중 (다시 그릴 때마다 새로 시작하지 않음)
+      satAiRun = hazards;
+      hazards._aiN = hazards._aiN || 0;
+      const next = () => {
+        const posD = satAiPosD(path);
+        return hazards.filter(hz => satAiTarget(hz) && !hz.ai && !hz._aiTried && (hz.distFromStart || 0) >= posD - 20)
+          .sort((a, b) => (a.distFromStart || 0) - (b.distFromStart || 0))[0];
+      };
+      const worker = async () => {
+        for (;;) {
+          if (satAiOff || satAiRun !== hazards || hazards._aiN >= SAT_AI_MAX) return;
+          const hz = next(); if (!hz) return;
+          hz._aiTried = true; hazards._aiN++;
+          try { await satAiDo(hz, path, hazards); } catch (e) {}
+        }
+      };
+      Promise.all([worker(), worker()]).finally(() => { if (satAiRun === hazards) satAiRun = null; });
+    }
+
     function renderRouteOnMap(path, hazards, fitBounds) {
       activeRouteHazards = hazards || [];
+      try { satAiApplyCached(activeRouteHazards, path); } catch (e) {}
       syncCautionBtn();
       if (routePolyline) {
         routePolyline.setMap(null);
@@ -4084,8 +4450,8 @@
 
       const topHazards = hazards.slice(0, 6);
       topHazards.forEach(hz => {
-        const color = ({ danger: '#dc2626', warn: '#ca8a04', caution: '#16a34a' })[hz.cls] || '#2563eb';
-        const el = makeHazardEl(hz.badge, color);
+        const color = hz.gray ? '#64748b' : (({ danger: '#dc2626', warn: '#ca8a04', caution: '#16a34a' })[hz.cls] || '#2563eb');   // 회색: AI 사진과 크게 달라 확인 필요
+        const el = makeHazardEl(hz.badge + (hz.aiBadge || ''), color);
         el.addEventListener('click', ev => {
           ev.stopPropagation();
           if (rvPickerActive && typeof window.moveRvPickerTo === 'function') {
@@ -4098,7 +4464,8 @@
               ? `<b style="font-size:14px;">${hz.rn} / ${hz.mtxt}</b>${hz.lead ? `<div style="margin-top:2px;">${hz.lead}</div>` : ''}${satTableHtml(hz)}<div style="margin-top:4px;"></div>`
               : `<b style="font-size:14px;">${hz.title}</b><br>`) +
             (hz.sub ? `${hz.sub}<br>` : `출발 기준 약 ${(hz.distFromStart / 1000).toFixed(1)}km / ${hz.rn}<br>`) +
-            `<div style="margin-top:4px;color:#64748b;font-size:11px;">※ 공공데이터 기준, 실제와 다를 수 있음</div></div>`;
+            (hz.aiTxt ? `<div style="margin-top:3px;font-weight:600;">${hz.aiTxt}</div>` : '') +
+            `<div style="margin-top:4px;color:#64748b;font-size:11px;">※ 공공데이터 기준, 실제와 다를 수 있음${hz.aiTxt ? ' / AI 사진 판독도 참고값' : ''}</div></div>`;
           infoWin.setContent(html);
           infoWin.setPosition(new kakao.maps.LatLng(hz.lat, hz.lng));
           infoWin.open(map);
@@ -4114,6 +4481,7 @@
         ov.setMap(map);
         routeMarkers.push({ ov, el, hz });
       });
+      try { satAiRoute(path, hazards); } catch (e) {}
     }
 
     function refreshActiveRouteAnalysis() {
@@ -4604,7 +4972,7 @@
     // ===== 경로 안내 제어: 줌아웃 후 내 위치 전환 / 경로취소 / 이탈 재탐색 / 도착 종료 / 접근 경고 =====
     const routeBarEl = document.getElementById('routeBar');
     let routeFollowTimer = null, routeUserTouched = false, routeUiAt = 0;
-    let offSince = 0, lastReroute = 0, rerouting = false, routeWarned = new Set();
+    let offSince = 0, lastReroute = 0, rerouting = false, routeWarned = new Set(), routeWarnedAt = [];   // routeWarnedAt: 이미 울린 구간 위치 (재탐색으로 경로가 바뀌어도 같은 곳은 다시 울리지 않게)
 
     function routeFollowNow() {
       clearTimeout(routeFollowTimer); routeFollowTimer = null; routeUserTouched = false;
@@ -4630,7 +4998,7 @@
       routeBarEl.style.display = 'grid';
       document.getElementById('briefBtn').style.display = '';
       document.getElementById('goBtn').classList.remove('on');
-      routeUserTouched = false; routeUiAt = Date.now(); routeWarned = new Set(); offSince = 0;
+      routeUserTouched = false; routeUiAt = Date.now(); routeWarned = new Set(); routeWarnedAt = []; offSince = 0;
       scheduleRouteFollow();
     }
     function cancelRoute() {
@@ -4641,7 +5009,7 @@
       routeBarEl.style.display = 'none';
       document.getElementById('briefBtn').style.display = 'none';
       document.getElementById('goBtn').classList.remove('on');
-      offSince = 0; routeWarned = new Set();
+      offSince = 0; routeWarned = new Set(); routeWarnedAt = [];
     }
     document.getElementById('goBtn').addEventListener('click', routeFollowNow);
 
@@ -4792,7 +5160,7 @@
       simBadgeText(); simBadge.style.display = 'block';
       simXBtn.style.display = 'block';
       ensureAudioCtx();   // 버튼 터치로 경고음 잠금 해제
-      routeWarned = new Set();
+      routeWarned = new Set(); routeWarnedAt = [];
       simLastT = 0; simLookT = 0; simTv = simV; simHeavyT = performance.now();
       simEmit(simPoint(simS));
       routeFollowNow();
@@ -4887,9 +5255,11 @@
         if (hz.cls !== 'danger' && hz.cls !== 'warn') continue;
         const key = hz.kind + '_' + hz.rn + '_' + hz.distFromStart;
         if (routeWarned.has(key)) continue;
+        const hk = hz.kind + '_' + hz.rn, hLat = hz.atLat ?? hz.lat, hLng = hz.atLng ?? hz.lng;
+        if (routeWarnedAt.some(w => w.k === hk && dist(w.lat, w.lng, hLat, hLng) <= 50)) continue;   // 재탐색 뒤 같은 구간 (출발 거리만 바뀐 것)
         const d = dist(lat, lng, hz.lat, hz.lng);
         if (d <= warnD) {
-          routeWarned.add(key);
+          routeWarned.add(key); routeWarnedAt.push({ k: hk, lat: hLat, lng: hLng });
           showCenterPopup(hz.cls, '전방 ' + fmtDist(Math.round(d / 10) * 10) + ' ' + hz.title, '출동경로 위 주의 구간', true);
           onAlertTrigger(hz.cls, hz.title, 'near_' + key);
         }
@@ -6555,7 +6925,7 @@
         setBanner('danger', '위치 사용 불가', '파일로 직접 열면 안 돼요. localhost 또는 https 주소로 여세요', true);
         return;
       }
-      startWatch(true);
+      startWatch();
       requestWakeLock();
     }
 

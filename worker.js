@@ -54,8 +54,8 @@ export default {
       return json({ ok: true, items }, 200, {});
     }
 
-    // 브라우저가 보낸 Origin이 허용 목록에 없으면 거부 (Origin 없는 호출은 테스트용으로 허용)
-    if (origin && !allowed.includes(origin)) return json({ ok: false, error: "origin_not_allowed" }, 403, cors);
+    // 앱(허용 목록의 주소)에서 온 요청만 받음. Origin이 없는 호출(주소창·프로그램으로 직접 부르기)도 거부해서 남이 키 사용량을 쓰지 못하게 함
+    if (!origin || !allowed.includes(origin)) return json({ ok: false, error: "origin_not_allowed" }, 403, cors);
 
     const url = new URL(request.url);
     const q = url.searchParams;
@@ -64,7 +64,8 @@ export default {
     if (url.pathname === "/heli-status") {
       try {
         let st = env.REPORTS ? await env.REPORTS.get("heli:status", "json") : null;
-        if (!st || q.get("refresh")) st = await refreshHeli(env);
+        const admin = !!env.ADMIN_KEY && request.headers.get("X-Admin-Key") === env.ADMIN_KEY;   // 강제 새로고침(?refresh=1)은 관리자 비밀번호가 있을 때만
+        if (!st || (q.get("refresh") && admin)) st = await refreshHeli(env);
         return json({ ok: true, ...st }, 200, cors);
       } catch (e) {
         return json({ ok: false, error: String(e.message || e) }, 502, cors);
@@ -458,17 +459,33 @@ export default {
     // ---- 위성 폭 판독(시험용): POST /sat-width {img(base64 jpeg), mpp, name, dataW} ----
     if (url.pathname === "/sat-width" && request.method === "POST") {
       if (!origin || !allowed.includes(origin)) return json({ ok: false, error: "origin_not_allowed" }, 403, cors);
-      if (!env.ANTHROPIC_API_KEY) return json({ ok: false, error: "ai_key_missing" }, 500, cors);
       let b;
       try { b = await request.json(); } catch (e) { return json({ ok: false, error: "bad_json" }, 400, cors); }
-      const img = String((b && b.img) || "");
-      const mpp = Number(b && b.mpp);
-      if (!img || img.length > 900000 || !(mpp > 0.05 && mpp < 2)) return json({ ok: false, error: "bad_input" }, 400, cors);
       const nm = String((b && b.name) || "").replace(/[<>"'`]/g, "").slice(0, 30);
       const dw = Number(b && b.dataW);
-      const SYS = "당신은 위성사진에서 좁은 도로의 폭을 읽는 보조 도구입니다. 사진 한가운데 빨간 십자(+)가 있는 길의 폭을 읽습니다. 사진은 비스듬히 찍혔을 수 있어 건물 옆면이 보일 수 있습니다. 길 가장자리(포장 끝, 담, 축대, 도랑, 풀)를 기준으로 차가 실제로 지날 수 있는 포장 폭을 미터로 추정하세요. 지붕, 마당, 주차한 차, 나무 그늘, 밭을 길로 착각하지 마세요. 사진 한 픽셀의 길이는 입력의 mpp(미터)입니다. 읽을 수 없으면 width_m을 null로 하고 억지로 추측하지 마세요. 반드시 JSON 한 개만 출력하세요: {\"width_m\": 숫자 또는 null, \"range\": [최소, 최대] 또는 null, \"surface\": \"포장\"|\"비포장\"|\"불명\", \"confidence\": \"높음\"|\"보통\"|\"낮음\", \"blockers\": \"가린 요소를 20자 이내로\", \"note\": \"판단 근거를 40자 이내로\"}";
-      const userTxt = "mpp=" + mpp.toFixed(3) + "m/픽셀" + (nm ? ", 도로명=" + nm : "") + (dw > 0 ? ", 지도 자료상 폭=" + dw + "m(틀릴 수 있음, 참고만)" : "");
-      // 같은 사진을 3번 읽고, 값이 모일 때만 숫자를 낸다(아니면 확인 불가)
+      // 자료 폭과 맞춰 보기: same(0.5m 안 일치) / narrower(사진이 더 좁음) / wider(사진이 더 넓음) / no_read(사진 판독 불가) / no_data(자료 없음)
+      const finish = (o) => {
+        const out = Object.assign({}, o);
+        if (!(dw > 0)) out.check = "no_data";
+        else if (out.width_m == null) out.check = "no_read";
+        else out.check = Math.abs(out.width_m - dw) <= 0.5 ? "same" : out.width_m < dw ? "narrower" : "wider";
+        return json({ ok: true, r: out }, 200, cors);
+      };
+      // 전국 공유 저장: 같은 자리(약 10m)는 한 번 읽으면 180일 동안 누구든 다시 읽지 않고 씀 (KV REPORTS, 키 sw:위도,경도)
+      const la = Number(b && b.lat), lo = Number(b && b.lng);
+      const ck = (la > 32 && la < 40 && lo > 123 && lo < 133) ? "sw:" + la.toFixed(4) + "," + lo.toFixed(4) : null;
+      if (ck && env.REPORTS) {
+        try { const hit = await env.REPORTS.get(ck, "json"); if (hit) return finish(Object.assign(hit, { cached: true })); } catch (e) {}
+      }
+      if (!env.ANTHROPIC_API_KEY) return json({ ok: false, error: "ai_key_missing" }, 500, cors);
+      const img = String((b && b.img) || "");
+      if (!img) return json({ ok: false, error: "need_img" }, 200, cors);   // 저장된 결과가 없으면 앱이 사진을 만들어 다시 보냄
+      const mpp = Number(b && b.mpp);
+      if (img.length > 900000 || !(mpp > 0.05 && mpp < 2)) return json({ ok: false, error: "bad_input" }, 400, cors);
+      const SYS = "당신은 위성사진에서 좁은 도로의 폭을 읽는 보조 도구입니다. 사진 한가운데 빨간 십자(+)가 있는 길의 폭을 읽습니다. 사진은 비스듬히 찍혔을 수 있어 건물 옆면이 보일 수 있습니다. 길 가장자리(포장 끝, 담, 축대, 도랑, 풀)를 기준으로 차가 실제로 지날 수 있는 포장 폭을 미터로 추정하세요. 지붕, 마당, 주차한 차, 나무 그늘, 밭을 길로 착각하지 마세요. 분홍 자 A~E는 길에 직각으로 8m 간격이고, 자마다 1m 눈금이 있습니다(5m마다 긴 눈금). 눈금을 세어 읽으세요. 하늘색 선은 지도의 도로 선이라 실제 길과 몇 m 어긋날 수 있습니다. 가운데가 나무나 그늘에 가려도 앞뒤에서 보이는 길 폭이 같으면 그 폭으로 읽고 note에 \"가림, 앞뒤 폭 기준\"이라고 적으세요. 사진 한 픽셀의 길이는 입력의 mpp(미터)입니다. 읽을 수 없으면 width_m을 null로 하고 억지로 추측하지 마세요. 반드시 JSON 한 개만 출력하세요: {\"width_m\": 숫자 또는 null, \"range\": [최소, 최대] 또는 null, \"surface\": \"포장\"|\"비포장\"|\"불명\", \"confidence\": \"높음\"|\"보통\"|\"낮음\", \"blockers\": \"가린 요소를 20자 이내로\", \"note\": \"판단 근거를 40자 이내로\"}";
+      // 자료 폭(dw)은 AI에게 알려 주지 않는다: 그 숫자를 따라 읽으면 서로 맞춰 보는 의미가 없음. 비교는 아래에서 서버가 함
+      const userTxt = "mpp=" + mpp.toFixed(3) + "m/픽셀" + (nm ? ", 도로명=" + nm : "");
+      // 같은 사진을 5번 따로 읽고, 3번 이상 0.5m 안에 모일 때만 숫자를 낸다(아니면 확인 불가)
       const body = JSON.stringify({
         model: env.SAT_MODEL || "claude-sonnet-5-5", max_tokens: 400, system: SYS,
         messages: [{ role: "user", content: [{ type: "image", source: { type: "base64", media_type: "image/jpeg", data: img } }, { type: "text", text: userTxt }] }],
@@ -487,15 +504,15 @@ export default {
           return mm ? JSON.parse(mm[0]) : null;
         } catch (e) { return null; }
       };
-      const runs = (await Promise.all([one(), one(), one()])).filter(Boolean);
+      const runs = (await Promise.all([one(), one(), one(), one(), one()])).filter(Boolean);
       if (!runs.length) return json({ ok: false, error: "ai_failed" }, 502, cors);
       const unpaved = runs.filter((x) => x.surface === "비포장").length;
       const nums = runs.filter((x) => x.surface !== "비포장" && typeof x.width_m === "number" && x.width_m > 0).map((x) => x.width_m).sort((p, q) => p - q);
       let best = [];
       for (const v of nums) { const g = nums.filter((w) => w >= v && w <= v + 0.5); if (g.length > best.length) best = g; }
       let out;
-      if (unpaved >= 2) out = { width_m: null, surface: "비포장", agree: true, n: runs.length, note: "3번 중 " + unpaved + "번 비포장" };
-      else if (best.length >= 2) out = { width_m: best[Math.floor((best.length - 1) / 2)], range: [best[0], best[best.length - 1]], surface: "포장", agree: true, n: runs.length, note: runs.length + "번 중 " + best.length + "번 일치" };
+      if (unpaved >= 3) out = { width_m: null, surface: "비포장", agree: true, n: runs.length, note: runs.length + "번 중 " + unpaved + "번 비포장" };
+      else if (best.length >= 3) out = { width_m: best[Math.floor((best.length - 1) / 2)], range: [best[0], best[best.length - 1]], surface: "포장", agree: true, n: runs.length, note: runs.length + "번 중 " + best.length + "번 일치" };
       else out = { width_m: null, surface: "불명", agree: false, n: runs.length, note: "읽을 때마다 달라 확인 불가" };
       // 병목 의심(미확정): 3.5m 이하로 읽은 값이 한 번이라도 있고, 합의값이 없거나 그 값보다 0.5m 넘게 좁게 읽었을 때만 표시
       if (out.surface !== "비포장") {
@@ -503,7 +520,10 @@ export default {
         const narrow = all.some((w) => w <= 3.5);
         out.suspect = narrow && (!out.agree || (out.width_m != null && all.some((w) => w < out.width_m - 0.5)));
       } else out.suspect = false;
-      return json({ ok: true, r: out }, 200, cors);
+      if (ck && env.REPORTS) {
+        try { await env.REPORTS.put(ck, JSON.stringify(out), { expirationTtl: (out.width_m != null || out.surface === "비포장" ? 180 : 30) * 86400 }); } catch (e) {}   // 판독 불가는 30일 뒤 다시 읽음
+      }
+      return finish(out);
     }
 
     if (request.method !== "GET") return json({ ok: false, error: "method_not_allowed" }, 405, cors);
