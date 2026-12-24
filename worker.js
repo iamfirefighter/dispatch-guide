@@ -938,7 +938,7 @@ async function refreshHeli(env) {
   if (!ids.length) throw new Error("no_posts");
   const cnt = Math.max(...ids);
   const det = await (await nfaGet(`/nfa/news/firesafe/dailyresult?boardId=${NFA_BOARD}&mode=view&cntId=${cnt}`)).text();
-  const m = det.match(/Jnit_boardDownload\(\s*'\s*(\/board\/file\/[^'\s]+)\s*'[\s\S]{0,400}?class="fileOnm">([^<]*\.hwpx)/);
+  const m = det.match(/Jnit_boardDownload\(\s*'\s*(\/board\/file\/[^'\s;]+)[^']*'[\s\S]{0,400}?class="fileOnm">([^<]*\.hwpx)/);
   if (!m) throw new Error("hwpx_link_not_found");
   const dm = m[2].match(/(\d{8})/);
   const date = dm ? dm[1] : "";
