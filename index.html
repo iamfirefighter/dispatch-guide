@@ -2288,7 +2288,7 @@
       box.appendChild(btn);
       if (o.a && o.c && o.p) {
         const wait = document.createElement('div'); wait.style.cssText = 'margin-top:3px;font-size:12px;color:#64748b;'; wait.textContent = '불러오는 중...'; more.appendChild(wait);
-        fetch('https://still-waterfall-74f1.misty-mode-cd77.workers.dev/heritage-detail?kd=' + o.c + '&as=' + o.a + '&ct=' + o.p)
+        fetch('https://dispatch-guide.misty-mode-cd77.workers.dev/heritage-detail?kd=' + o.c + '&as=' + o.a + '&ct=' + o.p)
           .then(x => x.json()).then(r => {
             more.textContent = '';
             if (!r.ok || !r.name) return;
@@ -3420,7 +3420,7 @@
     }
 
     // ===== 출동경로 탐색 및 경로 위 협소·코너 판정 (기존 조건 로직 재사용) =====
-    const ROUTE_API_BASE = 'https://still-waterfall-74f1.misty-mode-cd77.workers.dev/route';
+    const ROUTE_API_BASE = 'https://dispatch-guide.misty-mode-cd77.workers.dev/route';
     const END_M = (() => { const v = new URLSearchParams(location.search).get('endm'); const n = Number(v); return v !== null && v !== '' && isFinite(n) && n >= 0 && n <= 300 ? n : 300; })();   // 시험용: 주소 끝에 ?endm=150 을 붙이면 우회 점수에서 빼는 목적지 앞 구간이 150m로 줄어듦 (기본 300m)
     const GRAYOK = new URLSearchParams(location.search).get('grayok') === '1';   // 시험용: 주소 끝에 ?grayok=1 을 붙이면 이름만 없고 자료는 있는 끝 구간(이름 없는 길 250m 이상)은 회색 후보로 보지 않음
     const WIDEOVER_M = new URLSearchParams(location.search).get('wideover') === '1' ? 150 : 30;   // 시험용: 주소 끝에 ?wideover=1 을 붙이면 큰길과 겹친 좁은 길 구간을 150m 미만까지 경고에서 제외 (기본 30m)
@@ -3428,7 +3428,7 @@
     const WIDE_NEAR_M = 12;   // 큰길 중심선에서 이 거리(m) 안이면 넓은 큰길 위 경로로 봄 (왕복 큰길은 중심선과 차로가 5~9m 떨어질 수 있음)
     const NOFARM = new URLSearchParams(location.search).get('nofarm') === '1';   // 시험용: 주소 끝에 ?nofarm=1 을 붙이면 우회 탐색의 농로 제외 관문을 건너뜀
     const ROUTE_PRIORITY = (() => { const v = new URLSearchParams(location.search).get('p'); return ['RECOMMEND', 'TIME', 'DISTANCE', 'MAIN_ROAD'].includes(v) ? v : 'RECOMMEND'; })();   // 시험용: 주소 뒤에 &p=MAIN_ROAD 처럼 붙이면 그 옵션으로 경로 요청
-    const OSRM_BASE = 'https://still-waterfall-74f1.misty-mode-cd77.workers.dev/osrm';   // 고속도로 진입 램프용 OSRM (나중에 worker 주소로 교체 가능)
+    const OSRM_BASE = 'https://dispatch-guide.misty-mode-cd77.workers.dev/osrm';   // 고속도로 진입 램프용 OSRM (나중에 worker 주소로 교체 가능)
     const ROUTE_ON_PATH_M = 4.5;   // 실제 최적경로 선 위(좌우 4.5m 이내)에 걸리는 구간만 판정
     const ROUTE_ALIGN_DEG = 38;    // 경로 진행 방향과 38도 이내로 일치하는 도로만 판정 (교차 옆길 제외)
     const ROUTE_STEP_M = 30;       // 경로 선을 훑는 간격 (m). 작을수록 짧은 구간까지 잡지만 주의 구간이 많아짐
@@ -6174,7 +6174,7 @@
 
     // ===== 건축물대장 (건축HUB) =====
     (function () {
-      const PROXY = 'https://still-waterfall-74f1.misty-mode-cd77.workers.dev';
+      const PROXY = 'https://dispatch-guide.misty-mode-cd77.workers.dev';
       const TABS = [
         { op: 'title', label: '표제부' },
         { op: 'recap', label: '총괄표제부' },
@@ -6711,7 +6711,7 @@
             addN(dest.name);
             if (bres && bres.names) bres.names.forEach(addN);
             if (!nm.length) return;
-            const u = 'https://still-waterfall-74f1.misty-mode-cd77.workers.dev/bigdata-match?sgg=' + encodeURIComponent(reg.sgg) +
+            const u = 'https://dispatch-guide.misty-mode-cd77.workers.dev/bigdata-match?sgg=' + encodeURIComponent(reg.sgg) +
               '&emd=' + encodeURIComponent(reg.emd) + '&nm=' + encodeURIComponent(nm.slice(0, 4).join('|'));
             const j = await fetch(u).then(r => r.ok ? r.json() : null);
             if (my !== token || !j || !j.ok) return;

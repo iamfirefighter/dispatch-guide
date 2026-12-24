@@ -211,7 +211,7 @@ document.getElementById('go').onclick = run;
 ['ov', 'gr', 'lb', 'rtc'].forEach(id => document.getElementById(id).onchange = () => base.width && draw());
 document.getElementById('hy').onchange = async () => { if (!base.width) return; if (document.getElementById('hy').checked && !hybOk) await loadHybrid(); draw(); };
 document.getElementById('bd').onchange = async () => { if (!base.width) return; if (document.getElementById('bd').checked && !bldOk) { msg('건물 윤곽 받는 중...'); await loadBlds(); } draw(); };
-const WORKER = 'https://still-waterfall-74f1.misty-mode-cd77.workers.dev/sat-width';
+const WORKER = 'https://dispatch-guide.misty-mode-cd77.workers.dev/sat-width';
 const aiLog = [];
 // 따라가기: 도로 선(pts) 위 (seg=i, t) 지점에서 s픽셀만큼 앞(+)/뒤(-)로 간 점과 진행 방향
 const walkLine = (pts, i, t, s) => {
