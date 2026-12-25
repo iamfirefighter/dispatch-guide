@@ -3827,6 +3827,83 @@
       return nearbySegs(p.lat, p.lng, 16).some(sg => !isNaN(sg.bt) && segDist(sg, p.lat, p.lng, kx, ky) <= FARM_ROAD_M)
         || nearbyWideSegs(p.lat, p.lng, FARM_WIDE_M + 4).some(sg => !isNaN(sg.bt) && segDist(sg, p.lat, p.lng, kx, ky) <= FARM_WIDE_M);
     }
+    // ===== 큰길 선 (OpenStreetMap 국도·지방도·시내 큰길·읍면을 잇는 길, data/big/b_{격자}.json) =====
+    //  경로가 큰길 선 위(15m 안, 25도 이내로 나란함)이고 나란한 농로 선이 더 가깝지 않으면 큰길을 달리는 것으로 보고 농로로 세지 않음
+    //  (다리 밑·옆을 지나는 농로 때문에 생기는 오경보를 전국에서 막음). 자료를 못 받은 격자는 거르지 않음
+    const BIGL_ON_M = 15, BIGL_ALIGN_DEG = 25, BIGL_FARM_M = 3;
+    let bigIdx = null;
+    const bigTiles = new Map();   // key -> 받는 중(Promise) / [{c, g, b}]
+    async function ensureBigTiles(path) {
+      if (!bigIdx) {
+        try { const r = await fetch('./data/big/index.json'); bigIdx = r.ok ? new Set((await r.json()).keys) : null; } catch (e) {}
+      }
+      if (!bigIdx || !Array.isArray(path) || !path.length) return;
+      const keys = new Set(), jobs = [];
+      for (const p of path) keys.add(tileKey(p.lng, p.lat));
+      for (const p of interpolateRoutePoints(path, 500)) keys.add(tileKey(p.lng, p.lat));
+      for (const key of keys) {
+        if (!bigIdx.has(key)) continue;
+        if (!bigTiles.has(key)) bigTiles.set(key, fetch('./data/big/b_' + key + '.json').then(r => { if (!r.ok) throw 0; return r.json(); }).then(ls => {
+          ls.forEach(o => {
+            const g = o.g; let px = g[0], py = g[1], a = px, b = py, c = px, d = py; g[0] = px / 1e5; g[1] = py / 1e5;
+            for (let i = 2; i < g.length; i += 2) { px += g[i]; py += g[i + 1]; g[i] = px / 1e5; g[i + 1] = py / 1e5; if (px < a) a = px; if (px > c) c = px; if (py < b) b = py; if (py > d) d = py; }
+            o.b = [a / 1e5, b / 1e5, c / 1e5, d / 1e5];
+          });
+          bigTiles.set(key, ls);
+        }).catch(() => { bigTiles.delete(key); }));
+        if (!Array.isArray(bigTiles.get(key))) jobs.push(bigTiles.get(key));
+      }
+      if (jobs.length) await Promise.allSettled(jobs);
+    }
+    // 진행 방향과 나란한 가장 가까운 선까지 거리(m). maxM 안에 없으면 Infinity
+    function alignedDist(p, ls, maxM) {
+      const ky = 110540, kx = 111320 * Math.cos(toRad(p.lat)), px = maxM / kx, py = maxM / ky;
+      let best = Infinity;
+      for (const o of ls) {
+        if (p.lng < o.b[0] - px || p.lng > o.b[2] + px || p.lat < o.b[1] - py || p.lat > o.b[3] + py) continue;
+        for (let i = 0; i + 3 < o.g.length; i += 2) {
+          const ax = (o.g[i] - p.lng) * kx, ay = (o.g[i + 1] - p.lat) * ky, dx = (o.g[i + 2] - o.g[i]) * kx, dy = (o.g[i + 3] - o.g[i + 1]) * ky, L = dx * dx + dy * dy;
+          if (L <= 0) continue;
+          const t = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L)), d = Math.hypot(ax + t * dx, ay + t * dy);
+          if (d > maxM || d >= best) continue;
+          const sd = (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360;
+          if (Math.min(angDiff(p.dir, sd), angDiff(p.dir, sd + 180)) <= BIGL_ALIGN_DEG) best = d;
+        }
+      }
+      return best;
+    }
+    function onBigLine(p, farm) {
+      const ls = bigTiles.get(tileKey(p.lng, p.lat));
+      if (!Array.isArray(ls)) return false;
+      const d = alignedDist(p, ls, BIGL_ON_M);
+      return d <= BIGL_ON_M && alignedDist(p, farm || [], BIGL_ON_M) > d - BIGL_FARM_M;
+    }
+    // 다리 등에서 큰길 폭 자료가 끊긴 자리는 농로 경고를 내지 않음 (큰길 선 자료가 없을 때도 거르도록 남겨 둠)
+    //  앞: 진행 방향과 나란한 큰길(6m 이상, 30m 안). 뒤: 나란한 큰길, 또는 농로로 잡힌 곳 100m 안에서 만나는 큰길(건너자마자 꺾는 경우)
+    //  그 사이는 600m 이하, 35도 이내로 곧고, 농로 선과 겹치는 길이가 절반 이하일 때만
+    const BIG_W = 6, BIG_ON_M = 30, BIG_GAP_M = 600, BIG_END_M = 100, BIG_TURN_DEG = 35;
+    function farmOnBigRoad(pts, r) {
+      const big = (p, anyDir) => {
+        const ky = 110540, kx = 111320 * Math.cos(toRad(p.lat));
+        return nearbyWideSegs(p.lat, p.lng, BIG_ON_M + 4).filter(sg => {
+          if (!(sg.bt >= BIG_W) || segDist(sg, p.lat, p.lng, kx, ky) > BIG_ON_M) return false;
+          const sd = (Math.atan2((sg.x2 - sg.x1) * kx, (sg.y2 - sg.y1) * ky) * 180 / Math.PI + 360) % 360;
+          return anyDir || Math.min(angDiff(p.dir, sd), angDiff(p.dir, sd + 180)) <= BIG_TURN_DEG;
+        }).length > 0;
+      };
+      let a = r.i0;
+      while (a >= 0 && !big(pts[a])) { if (pts[r.i1].cumDist - pts[a].cumDist > BIG_GAP_M) return false; a--; }
+      if (a < 0) return false;
+      for (let b = a; b < pts.length; b++) {
+        const gap = pts[b].cumDist - pts[a].cumDist, after = pts[b].cumDist - pts[r.i1].cumDist;
+        if (gap > BIG_GAP_M) return false;
+        const straight = angDiff(pts[b].dir, pts[a].dir) <= BIG_TURN_DEG;
+        if (b < r.i1) { if (!straight) return false; continue; }
+        if (big(pts[b], after <= BIG_END_M)) return r.n * 10 <= gap / 2;
+        if (!straight && after > BIG_END_M) return false;
+      }
+      return false;
+    }
     function farmRuns(pts, mask) {
       const runs = [];
       let cur = null;
@@ -3835,12 +3912,12 @@
         const p = pts[i];
         const ws = osmTiles.get(tileKey(p.lng, p.lat));
         if (!ws || !ws.length) continue;
-        if (!onOsmFarm(p, ws) || hasRoadData(p)) continue;
+        if (!onOsmFarm(p, ws) || hasRoadData(p) || onBigLine(p, ws)) continue;
         if (p.cumDist < pts[pts.length - 1].cumDist - 600 && hwNearAny(p.lat, p.lng, 40)) continue;   // 고속도로 선 40m 안은 옆 서비스도로 때문에 농로로 잡히는 일이 많아 제외 (목적지 앞 600m는 진입 전 확인이 필요해서 제외하지 않음)
         if (cur && p.cumDist - cur.end <= FARM_JOIN_M) { cur.end = p.cumDist; cur.n++; cur.i1 = i; }
         else { cur = { end: p.cumDist, n: 1, pt: p, i0: i, i1: i }; runs.push(cur); }
       }
-      return runs.filter(r => r.n * 10 >= FARM_MIN_M);
+      return runs.filter(r => r.n * 10 >= FARM_MIN_M && !farmOnBigRoad(pts, r));
     }
     // 폭 모르는 농로 길이(m): 짧은 곳도 모두 더함. 사진으로 잰 폭이 4m 이상인 곳은 빼고, 목적지가 농로 안이면 마지막 300m도 뺌(어느 길로 가도 지나는 구간)
     const FARM_AVOID_M = 150, FARM_SLOW_S = 180, FARM_OK_W = 4, farmLenMemo = new WeakMap();
@@ -4678,6 +4755,10 @@
       return osmIdx;
     }
     async function ensureOsmTiles(path) {
+      const big = ensureBigTiles(path).catch(() => {});
+      try { await loadOsmTiles(path); } finally { await big; }
+    }
+    async function loadOsmTiles(path) {
       const idx = await getOsmIdx();
       if (!idx.size || !Array.isArray(path) || !path.length) return;
       let w = 999, s = 999, e = -999, n = -999;
@@ -4722,7 +4803,7 @@
         if (on) {
           // 앱 도로 자료에 이름과 폭이 있는 도로가 같은 자리에 있으면 농로로 세지 않음 (OSM 분류 오류 보완)
           const named = nearbySegs(p.lat, p.lng, 30).some(sg => sg.rn && sg.rn !== '도로명 없음' && !isNaN(sg.bt) && segDist(sg, p.lat, p.lng, kx, ky) <= 12);
-          if (!named) { hit++; window._farmHit.push([+p.lat.toFixed(5), +p.lng.toFixed(5), Math.round(p.cumDist)]); }
+          if (!named && !onBigLine(p, ws)) { hit++; window._farmHit.push([+p.lat.toFixed(5), +p.lng.toFixed(5), Math.round(p.cumDist)]); }
         }
       }
       return hit * 25;
