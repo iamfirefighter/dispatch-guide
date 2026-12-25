@@ -2477,7 +2477,7 @@
 
     // ===== 🚁 헬기 착륙지점 / 출동항공대 + 이송시간비교 (대략적인 값) =====
     const AIR_TAKEOFF_MIN = 12;     // 이륙소요(분)
-    const AIR_KTS = 180;            // 순항속도(kts)
+    const AIR_KTS = 100;            // 헬기 속도(kts). 시속 약 185km
     const AIR_HAND1_MIN = 5;        // 구급대 착륙지점 환자 인계 / 이착륙(분)
     const AIR_HAND2_MIN = 3;        // 병원 쪽 지상 착륙지점 환자 인계(분)
     const AIR_NEAR_M = 1000;        // 병원에서 이 거리 안에 헬기장이 있으면 직접 착륙
@@ -2523,8 +2523,8 @@
         const d = await res.json();
         if (res.ok && d && d.ok !== false && Number(d.duration) > 0) out = { min: Math.max(1, Math.round(Number(d.duration) / 60)), km: Number(d.distance || 0) / 1000 };
       } catch (e) { out = null; }
-      if (!out) { const km = dist(oy, ox, dy, dx) / 1000 * 1.4; out = { min: Math.max(1, Math.round(km / 50 * 60)), km: km }; }
-      heliAirRouteCache[key] = out;
+      if (!out) { const km = dist(oy, ox, dy, dx) / 1000 * 1.4; out = { min: Math.max(1, Math.round(km / 50 * 60)), km: km, est: true }; }   // est: 어림값 (화면에 표시하고, 저장해 두지 않아 다음에 다시 물음)
+      else heliAirRouteCache[key] = out;
       return out;
     }
     // 기준점에서 가까운 후보 3곳을 육로 시간으로 다시 재서 가장 빠른 곳
@@ -2567,22 +2567,22 @@
         units.push(u);
       }
       if (!units.length) return { err: '운항 가능한 항공대가 없습니다. 상황실에 확인하세요' };
-      const ctx = { oy, ox, lz: lz.h, a: lz.r.min, aKm: lz.r.km, units, skip, hsDate: hs ? hs.date : '', hsOk: !!hs, dest: null };
+      const ctx = { oy, ox, lz: lz.h, a: lz.r.min, aKm: lz.r.km, aEst: !!lz.r.est, units, skip, hsDate: hs ? hs.date : '', hsOk: !!hs, dest: null };
       const dI = heliAirDest || destItem;
       if (dI && isFinite(dI.x) && isFinite(dI.y)) {
         const dy = dI.y, dx = dI.x;
         const g = await heliAirRoute(oy, ox, dy, dx);
         // 병원 1km 안 헬기장(옥상 포함)이 있으면 직접 착륙, 없으면 가까운 지상 헬기장에 내려 구급차
         const near = list.map(h => ({ h, d: dist(dy, dx, h.y, h.x) })).filter(o => o.d <= AIR_NEAR_M).sort((a, b) => a.d - b.d)[0];
-        let land, amb = null;
+        let land, amb = null, ambEst = false;
         if (near) {
           // 병원 가까이 헬기장이 여럿이면(500m 안) 즐겨찾는(★) 헬기장 우선
           const nf = list.filter(h => h.st && dist(near.h.y, near.h.x, h.y, h.x) <= 500 && dist(dy, dx, h.y, h.x) <= AIR_NEAR_M)
             .sort((a, b) => dist(dy, dx, a.y, a.x) - dist(dy, dx, b.y, b.x))[0];
           land = (!near.h.st && nf) ? nf : near.h;
         }
-        else { const p = await heliAirPickLanding(list, dy, dx, dy, dx); if (p) { land = p.h; amb = p.r.min; } }
-        ctx.dest = { name: dI.name || '목적지', ground: g.min, land, amb, direct: !!near };
+        else { const p = await heliAirPickLanding(list, dy, dx, dy, dx); if (p) { land = p.h; amb = p.r.min; ambEst = !!p.r.est; } }
+        ctx.dest = { name: dI.name || '목적지', ground: g.min, gEst: !!g.est, land, amb, ambEst, direct: !!near };
       }
       if (seq !== heliAirSeq) return null;
       return ctx;
@@ -2604,7 +2604,7 @@
       else if (c.err) h += '<div ' + bx('margin-top:14px;padding:18px 0;text-align:center;color:#b91c1c;font-size:14px') + '>' + c.err + '</div>';
       else {
         const esc = s => String(s).replace(/[&<>]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[m]));
-        h += '<div ' + bx('margin-top:10px;background:#e8f0fe;border-left:5px solid #1a56db;border-radius:8px;padding:9px 11px') + '><div ' + bx('font-size:12px;color:#456') + '>내위치기준 착륙지점</div><div ' + bx('font-size:17px;font-weight:700;margin-top:2px') + '>' + esc(c.lz.n) + '</div><div ' + bx('font-size:14px;margin-top:2px') + '>육로 약 ' + c.a + '분 / ' + c.aKm.toFixed(1) + 'km</div></div>';
+        h += '<div ' + bx('margin-top:10px;background:#e8f0fe;border-left:5px solid #1a56db;border-radius:8px;padding:9px 11px') + '><div ' + bx('font-size:12px;color:#456') + '>내위치기준 착륙지점</div><div ' + bx('font-size:17px;font-weight:700;margin-top:2px') + '>' + esc(c.lz.n) + '</div><div ' + bx('font-size:14px;margin-top:2px') + '>육로 약 ' + c.a + '분 / ' + c.aKm.toFixed(1) + 'km' + (c.aEst ? ' (어림값)' : '') + '</div></div>';
         h += '<div ' + bx('font-size:12px;color:#456;margin:11px 0 5px') + '>' + esc(c.lz.n) + ' 기준 출동항공대 순위</div>';
         c.units.forEach((u, i) => {
           const on = i === heliAirSel;
@@ -2627,17 +2627,17 @@
           const air = wait + AIR_HAND1_MIN + fmin + (d.amb != null ? AIR_HAND2_MIN + d.amb : 0);
           const gFast = d.ground <= air;
           h += '<div ' + bx('display:flex;gap:6px') + '>'
-            + '<div ' + bx('flex:1;border-radius:8px;padding:9px 10px;text-align:center;' + (gFast ? 'background:#e6f4ea;border:2px solid #1e8e3e;' : 'background:#f3f4f6;border:2px solid transparent;')) + '><div ' + bx('font-size:12px;color:#555') + '>지상이송' + (gFast ? ' (빠름)' : '') + '</div><div ' + bx('font-size:20px;font-weight:700;margin-top:2px') + '>약 ' + d.ground + '분</div></div>'
+            + '<div ' + bx('flex:1;border-radius:8px;padding:9px 10px;text-align:center;' + (gFast ? 'background:#e6f4ea;border:2px solid #1e8e3e;' : 'background:#f3f4f6;border:2px solid transparent;')) + '><div ' + bx('font-size:12px;color:#555') + '>지상이송' + (gFast ? ' (빠름)' : '') + '</div><div ' + bx('font-size:20px;font-weight:700;margin-top:2px') + '>약 ' + d.ground + '분' + (d.gEst ? '<span ' + bx('font-size:12px;font-weight:400') + '> (어림값)</span>' : '') + '</div></div>'
             + '<div ' + bx('flex:1;border-radius:8px;padding:9px 10px;text-align:center;' + (!gFast ? 'background:#e6f4ea;border:2px solid #1e8e3e;' : 'background:#f3f4f6;border:2px solid transparent;')) + '><div ' + bx('font-size:12px;color:#555') + '>공중이송' + (!gFast ? ' (빠름)' : '') + '</div><div ' + bx('font-size:20px;font-weight:700;margin-top:2px') + '>약 ' + air + '분</div></div></div>';
           h += '<div ' + bx('font-size:13px;line-height:1.7;margin-top:9px;color:#333') + '>'
-            + '<div>구급대 착륙지점 도착 약 ' + c.a + '분 / 헬기 도착 약 ' + u.b + '분 → 대기 <b>약 ' + wait + '분</b></div>'
+            + '<div>구급대 착륙지점 도착 약 ' + c.a + '분' + (c.aEst ? ' (어림값)' : '') + ' / 헬기 도착 약 ' + u.b + '분 → 대기 <b>약 ' + wait + '분</b></div>'
             + '<div>환자 인계 / 이착륙 <b>' + AIR_HAND1_MIN + '분</b></div>'
             + '<div>비행 ' + Math.round(fkm) + 'km <b>약 ' + fmin + '분</b> (' + (d.direct ? '병원 헬기장 직접 착륙' : esc(d.land ? d.land.n : '') + ' 착륙') + ')</div>'
-            + (d.amb != null ? '<div>환자 인계 <b>' + AIR_HAND2_MIN + '분</b></div><div>구급차 이동 <b>약 ' + d.amb + '분</b></div>' : '')
+            + (d.amb != null ? '<div>환자 인계 <b>' + AIR_HAND2_MIN + '분</b></div><div>구급차 이동 <b>약 ' + d.amb + '분</b>' + (d.ambEst ? ' (어림값)' : '') + '</div>' : '')
             + '</div>';
         }
         const hd = /^\d{8}$/.test(c.hsDate || '') ? Number(c.hsDate.slice(4, 6)) + '월 ' + Number(c.hsDate.slice(6, 8)) + '일' : '';
-        h += '<div ' + bx('font-size:11px;color:#777;margin-top:8px;text-align:center') + '>' + (c.hsOk ? '운항 현황: 소방청 일일실적' + (hd ? ' ' + hd + '자' : '') + '<br>' : '운항 현황을 불러오지 못했습니다<br>') + '산출시간, 비행경로, 이착륙장, 헬기가동여부는<br><b>상황실에 별도 확인이 필요합니다</b></div>';
+        h += '<div ' + bx('font-size:11px;color:#777;margin-top:8px;text-align:center') + '>' + (c.hsOk ? '운항 현황: 소방청 일일실적' + (hd ? ' ' + hd + '자' : '') + '<br>' : '운항 현황을 불러오지 못했습니다<br>') + (c.aEst || (c.dest && (c.dest.gEst || c.dest.ambEst)) ? '어림값: 길찾기를 못 받아 직선거리로 계산한 육로 시간<br>' : '') + '산출시간, 비행경로, 이착륙장, 헬기가동여부는<br><b>상황실에 별도 확인이 필요합니다</b></div>';
       }
       heliAirEl.innerHTML = h;
       const x = document.getElementById('heliAirX');
