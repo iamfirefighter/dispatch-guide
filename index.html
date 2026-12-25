@@ -5362,6 +5362,27 @@
       });
     })();
 
+    const END_OK_M = 50;   // 경로 끝이 목적지에서 이만큼 안이면 도착한 것으로 봄 (m)
+    // 카카오 경로 끝이 티맵 길 위(25m 이내)이면 남은 티맵 길을 이어 붙임. 다른 길이거나 온 길을 60m 넘게 되돌아가면 null
+    function joinTmapTail(k, t) {
+      const e = k.path[k.path.length - 1], P = t.path, kx = 111320 * Math.cos(toRad(e.lat)), ky = 110540;
+      let bi = -1, bp = null;
+      for (let i = P.length - 1; i > 0 && bi < 0; i--) {
+        const ax = (P[i - 1].lng - e.lng) * kx, ay = (P[i - 1].lat - e.lat) * ky, dx = (P[i].lng - P[i - 1].lng) * kx, dy = (P[i].lat - P[i - 1].lat) * ky, l2 = dx * dx + dy * dy;
+        const u = l2 > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0;
+        if (Math.hypot(ax + u * dx, ay + u * dy) <= 25) { bi = i; bp = { lat: P[i - 1].lat + (P[i].lat - P[i - 1].lat) * u, lng: P[i - 1].lng + (P[i].lng - P[i - 1].lng) * u }; }
+      }
+      if (bi < 0) return null;
+      const tail = [bp].concat(P.slice(bi));
+      let len = 0, back = 0;
+      for (let i = 1; i < tail.length; i++) {
+        const a = tail[i - 1], b = tail[i], s = dist(a.lat, a.lng, b.lat, b.lng), n = Math.max(1, Math.ceil(s / 10));
+        for (let j = 0; j < n; j++) { const f = (j + 0.5) / n; if (distToPath(a.lat + (b.lat - a.lat) * f, a.lng + (b.lng - a.lng) * f, k.path).d < 12) back += s / n; }
+        len += s;
+      }
+      if (back > 60) return null;
+      return Object.assign({}, k, { path: k.path.concat(tail), distance: Number(k.distance || 0) + len, duration: Number(k.duration || 0) + len / 5.5, endFix: 'JOIN' });   // 끝부분은 시속 20km로 계산
+    }
     async function runRouteGuidance(destItem, isReroute) {
       if (!destItem || !isFinite(destItem.x) || !isFinite(destItem.y)) return;
       if (isReroute && destItem.optIdx === -1) return;
@@ -5418,6 +5439,17 @@
             throw new Error(d?.message || d?.error || '경로 응답 없음');
           }
           return d;
+        };
+        // 도착 확인: 경로 끝이 목적지에서 50m 넘게 떨어지면(카카오가 산 너머 다른 마을 도로에 붙는 경우 등) 티맵 경로를 확인함
+        let endFix = '';
+        const endGapM = d => { const q = d.path[d.path.length - 1]; return dist(q.lat, q.lng, Number(destItem.y), Number(destItem.x)); };
+        const getTmap = async () => {
+          try {
+            const pT = new URLSearchParams({ origin: `${originLng},${originLat}`, destination: `${destItem.x},${destItem.y}`, engine: 'tmap', so: '10' });
+            const rT = await fetch(`${ROUTE_API_BASE}?${pT.toString()}`);
+            const dT = await rT.json();
+            return (rT.ok && dT && dT.ok !== false && Array.isArray(dT.path) && dT.path.length > 1) ? Object.assign({}, dT, { endFix: 'TMAP' }) : null;
+          } catch (e) { return null; }
         };
         let data;
         if (!isReroute && Array.isArray(destItem.cands) && destItem.cands.length && destItem.okFn) {
@@ -5477,7 +5509,14 @@
                   if ((Number(dN.distance) < Number(data.distance) - 300 || (endGap(data.path) > 60 && endGap(dN.path) < 40)) && !pathOnAnyHw(dN.path)) { data = dN; destItem.avoidA = undefined; destItem.dbgTg = '옵션없음 / ' + (destItem.dbgTg || ''); }
                 } catch (e) { /* 실패하면 기존 경로 유지 */ }
               }
-            } else data = await fetchRoute(!!hasVia);
+            } else {
+              try { data = await fetchRoute(!!hasVia); }
+              catch (e) {   // 카카오가 길을 못 찾으면 티맵 경로로 안내
+                data = hasVia ? null : await getTmap();
+                if (!data) throw e;
+                endFix = 'TMAP';
+              }
+            }
           }
           // 톨게이트 후보가 둘이면(카카오 TG 점 / 영업소 좌표) 더 짧은 경로를 사용
           if (!isReroute && destItem.hwLeg && Array.isArray(destItem.alts)) {
@@ -5517,12 +5556,21 @@
                 a.s = scoreOf(a.d);
                 a.extra = Number(a.d.duration || 0) - Number(data.duration || 0);
                 a.farm = Math.round(osmFarmLen(a.d.path, Number(a.d.distance || 0) - 300) - f0);   // 추천 경로보다 농로가 늘어난 길이
-                if ((NOFARM || a.farm < 150) && a.s < sRec * 0.9 && a.extra <= Math.max(120, Number(data.duration || 0) * 0.2) && (!best || a.s < best.s || (a.s === best.s && a.extra < best.extra))) best = a;
+                if (endGapM(a.d) <= endGapM(data) + END_OK_M && (NOFARM || a.farm < 150) && a.s < sRec * 0.9 && a.extra <= Math.max(120, Number(data.duration || 0) * 0.2) && (!best || a.s < best.s || (a.s === best.s && a.extra < best.extra))) best = a;
               }
               window._altPick = { rec: Math.round(sRec * 10) / 10, recKm: Math.round(Number(data.distance || 0) / 100) / 10, alts: uniq.map(a => ({ p: a.pri, s: Math.round(a.s * 10) / 10, km: Math.round(Number(a.d.distance || 0) / 100) / 10, extraSec: Math.round(a.extra), farm: a.farm })), pick: best ? best.pri : null };   // 시험용
               if (best) { data = best.d; destItem.altTime = true; destItem.altPri = best.pri; }
             }
           } catch (e) { console.warn('경로 비교 오류', e); }
+        }
+
+        // 카카오가 목적지까지 못 가고 티맵이 50m 이상 더 가까이 가면: 카카오 끝이 티맵 길 위일 때는 이어 붙이고, 다른 길이면 처음부터 티맵으로 안내
+        if (!destItem.hwLeg && !hasVia && !(Array.isArray(destItem.cands) && destItem.cands.length) && !endFix && endGapM(data) > END_OK_M) {
+          const tm = await getTmap();
+          if (tm && endGapM(data) - endGapM(tm) >= END_OK_M) {
+            const jn = joinTmapTail(data, tm);
+            if (jn) data = jn; else { data = tm; destItem.altTime = false; }
+          }
         }
 
         // 고속도로 피하기 경로가 TG 램프 앞에서 끊기면, 끝에서 450m 앞부터 TG까지 카카오 경로를 다시 받아 램프를 이어 붙임 (이상하면 원래 경로 그대로)
@@ -5898,6 +5946,8 @@
           if (first && !isReroute) routeStartUi();
 
           try { loadSun(); } catch (e) {}
+          const endM = destItem.hwLeg ? 0 : Math.round(endGapM(data));
+          const endTxt = (endM > 100 ? `목적지에서 ${endM}m 떨어진 곳에서 안내 끝, 현장 확인 / ` : '') + (data.endFix === 'TMAP' ? '티맵 경로로 안내 / ' : data.endFix === 'JOIN' ? '끝부분은 티맵 경로 / ' : '');
           const altTxt = (destItem.altTime ? ' / 좁은 곳이 더 적은 경로로 안내' : '') + (isNightNow() ? ' / 야간 기준' : '');
           const dbgTxt = destItem.hwLeg ? ' / 고속도로' + (destItem.hwNote ? ' / ' + destItem.hwNote : '') + String(destItem.dbgAB || '').split(' / ').filter(t => t && !/OSRM|램프|직행|경유|거절|실패/.test(t)).map(t => ' / ' + t).join('') + '<span class="hwWarn">' + HW_WARN.replace('\n', '<br>') + '</span>' : '';
           const distKm = (Number(data.distance || 0) / 1000).toFixed(1);
@@ -5905,7 +5955,7 @@
           const top = hazards[0];
 
           if (top && (top.cls === 'danger' || top.cls === 'warn')) {
-            const sub = `${destItem.name} / ${distKm}km / 약 ${mins}분 / 주의 구간 ${hazards.length}곳${selectedVehicleKey ? '' : ' / 최대 차량 기준'}${altTxt}${dbgTxt}`;
+            const sub = `${endTxt}${destItem.name} / ${distKm}km / 약 ${mins}분 / 주의 구간 ${hazards.length}곳${selectedVehicleKey ? '' : ' / 최대 차량 기준'}${altTxt}${dbgTxt}`;
             const showTop = () => { setBanner(top.cls, top.title, sub, true); if (!isReroute && canShowSummary(destItem)) showSummaryList(hazards); };
             clearDetour();
             if (hold) { const prev = pendingShow; pendingShow = () => { prev(); showTop(); }; } else showTop();
@@ -5916,12 +5966,12 @@
             const showCaut = () => setBanner(
               'caution',
               `출동경로 / ${distKm}km / 약 ${mins}분`,
-              `${destItem.name} / 경로 위 주의 구간 ${hazards.length}곳 표시됨${altTxt}${dbgTxt}`,
+              `${endTxt}${destItem.name} / 경로 위 주의 구간 ${hazards.length}곳 표시됨${altTxt}${dbgTxt}`,
               true
             );
             if (hold) { const prev = pendingShow; pendingShow = () => { prev(); showCaut(); }; } else showCaut();
           }
-          if (!destItem.hwLeg && !detourDone) { detourDone = true; findDetour({ onBest: b => { if (myRun !== window._rgRun) return; detourBest = b; drawDetourBar(); }, onRef: r => { if (myRun !== window._rgRun) return; altRef = r ? { cur: { name: (r.name || '티맵') === '티맵' ? '카카오' : '원래 경로', d: data, sc: detourScore(hazards) }, alt: { name: r.name || '티맵', d: r.d, sc: detourScore(r.hz || []) } } : null; if (r && r.rec) { pendingAlert = null; pendingShow = null; swapAlt(); } else { drawAlt(); flushAlert(); } }, oLat: Number(originLat), oLng: Number(originLng), dLat: Number(destItem.y), dLng: Number(destItem.x), path: kakaoPath, duration: Number(data.duration || 0), distance: Number(data.distance || 0), hazards }).catch(() => {}).then(flushAlert); setTimeout(flushAlert, 15000); }
+          if (!destItem.hwLeg && !detourDone) { detourDone = true; findDetour({ onBest: b => { if (myRun !== window._rgRun) return; detourBest = b; drawDetourBar(); }, onRef: r => { if (myRun !== window._rgRun) return; altRef = r ? { cur: { name: (r.name || '티맵') === '티맵' ? (data.endFix === 'JOIN' ? '카카오+티맵' : '카카오') : '원래 경로', d: data, sc: detourScore(hazards) }, alt: { name: r.name || '티맵', d: r.d, sc: detourScore(r.hz || []) } } : null; if (r && r.rec) { pendingAlert = null; pendingShow = null; swapAlt(); } else { drawAlt(); flushAlert(); } }, oLat: Number(originLat), oLng: Number(originLng), dLat: Number(destItem.y), dLng: Number(destItem.x), path: kakaoPath, duration: Number(data.duration || 0), distance: Number(data.distance || 0), hazards }).catch(() => {}).then(flushAlert); setTimeout(flushAlert, 15000); }
         };
         const clearChoice = () => {
           (window._rcPolys || []).forEach(p => p.setMap(null));
