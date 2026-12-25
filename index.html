@@ -4839,16 +4839,56 @@
       return out;
     }
     // 우회 경로의 목적지 앞 500m가 도로 자료에 있는지 확인 (없으면 OSM으로 길이 있는지 / 농로인지 확인)
+    // 마을길 선 (OpenStreetMap, data/vil/v_{0.1도 격자}.json). 도로 자료에 없는 길이 실제로 있는 길인지 앱 안에서 먼저 확인 (바깥 지도 서버가 답을 안 해도 우회 길을 버리지 않게)
+    const VIL_TILE = 0.1, VIL_ON_M = 10, vilTiles = new Map();   // key -> 받는 중(Promise) / [좌표]
+    let vilIdx = null;
+    const vilKey = p => Math.floor(p.lng / VIL_TILE) + '_' + Math.floor(p.lat / VIL_TILE);
+    async function ensureVilTiles(pts) {
+      if (!vilIdx) {
+        try { const r = await fetch('./data/vil/index.json'); vilIdx = r.ok ? new Set((await r.json()).keys) : null; } catch (e) {}
+      }
+      if (!vilIdx) return;
+      await Promise.allSettled([...new Set(pts.map(vilKey))].filter(k => vilIdx.has(k)).map(key => {
+        if (!vilTiles.has(key)) vilTiles.set(key, fetch('./data/vil/v_' + key + '.json').then(r => { if (!r.ok) throw 0; return r.json(); }).then(ls => {
+          ls.forEach(g => { let px = g[0], py = g[1]; g[0] = px / 1e5; g[1] = py / 1e5; for (let i = 2; i < g.length; i += 2) { px += g[i]; py += g[i + 1]; g[i] = px / 1e5; g[i + 1] = py / 1e5; } });
+          vilTiles.set(key, ls);
+        }).catch(() => { vilTiles.delete(key); }));
+        return vilTiles.get(key);
+      }));
+    }
+    function lineDist(p, lines) {   // 가장 가까운 선까지 거리(m). lines = [[lng, lat, ...]]
+      const ky = 110540, kx = 111320 * Math.cos(toRad(p.lat));
+      let best = Infinity;
+      for (const g of lines) for (let i = 0; i + 3 < g.length; i += 2) {
+        const ax = (g[i] - p.lng) * kx, ay = (g[i + 1] - p.lat) * ky, dx = (g[i + 2] - g[i]) * kx, dy = (g[i + 3] - g[i + 1]) * ky, L = dx * dx + dy * dy;
+        const t = L > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L)) : 0, d = Math.hypot(ax + t * dx, ay + t * dy);
+        if (d < best) best = d;
+      }
+      return best;
+    }
+    // 'road' = 마을길·큰길 선 위, 'farm' = 농로 선이 더 가까움, null = 앱 자료로는 모름
+    function localWay(p) {
+      const v = vilTiles.get(vilKey(p)), b = bigTiles.get(tileKey(p.lng, p.lat)), f = osmTiles.get(tileKey(p.lng, p.lat));
+      const road = Math.min(lineDist(p, Array.isArray(v) ? v : []), lineDist(p, Array.isArray(b) ? b.map(o => o.g) : []));
+      const farm = lineDist(p, Array.isArray(f) ? f.map(o => o.g) : []);
+      if (Math.min(road, farm) > VIL_ON_M) return null;
+      return farm < road ? 'farm' : 'road';
+    }
     async function detourTail(d) {
       const pts = interpolateRoutePoints(d.path, 25);
       if (!pts.length) return null;
       const total = pts[pts.length - 1].cumDist;
       const tail = pts.filter(pt => pt.cumDist >= total - 500);
-      const miss = tail.filter(pt => {
+      let miss = tail.filter(pt => {
         const ky = 110540, kx = 111320 * Math.cos(toRad(pt.lat));
         return !nearbySegs(pt.lat, pt.lng, 16).concat(nearbyWideSegs(pt.lat, pt.lng, 16)).some(sg => !isNaN(sg.bt) && segDist(sg, pt.lat, pt.lng, kx, ky) <= 12);
       });
-      let unk = miss.length, farm = 0, road = 0;
+      let farm = 0, road = 0;
+      if (miss.length) {
+        try { await Promise.all([ensureVilTiles(miss), ensureOsmTiles(d.path)]); } catch (e) {}
+        miss = miss.filter(m => { const w = localWay(m); if (w === 'farm') farm++; else if (w === 'road') road++; return !w; });   // 앱 자료로 모르는 곳만 바깥 지도 서버에 물음
+      }
+      let unk = miss.length;
       if (miss.length) {
         try {
           const la = miss.map(m => m.lat), lo = miss.map(m => m.lng);
