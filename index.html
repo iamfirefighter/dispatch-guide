@@ -1211,10 +1211,22 @@
         if (wideCnKeys.has(key)) jobs.push(CN_DIR + 'wide/w_' + key + '.json');
         if (wideCbKeys.has(key)) jobs.push(CB_DIR + 'wide/w_' + key + '.json');
         REGS.forEach(g => { if (g.wkeys.has(key)) jobs.push(g.dir + 'wide/w_' + key + '.json'); });
-        return Promise.all(jobs.map(u => fetch(u).then(r => { if (!r.ok) throw new Error('http ' + r.status); return r.json(); }).then(addWideTile)));
+        return Promise.all(jobs.map(u => fetch(u).then(r => { if (!r.ok) throw new Error('http ' + r.status); return r.json(); }).then(unpackRoads).then(addWideTile)));
       }).catch(() => { wideTileP.delete(key); });
       wideTileP.set(key, p);
       return p;
+    }
+    // 도로 좌표 풀기: 짧게 적은 선 [경도, 위도, 다음 점까지 차이, …] (백만분의 1도 정수)을 [[경도, 위도], …]로. 예전 방식([[경도, 위도], …])은 그대로 둠
+    function unpackRoads(data) {
+      (data.f || []).forEach(f => {
+        f.c = (f.c || []).map(l => {
+          if (typeof l[0] !== 'number') return l;
+          const out = [];
+          for (let i = 0, x = 0, y = 0; i + 1 < l.length; i += 2) { x += l[i]; y += l[i + 1]; out.push([x / 1e6, y / 1e6]); }
+          return out;
+        });
+      });
+      return data;
     }
     function addWideTile(data) {
       (data.f || []).forEach(f => {
@@ -1348,7 +1360,7 @@
         for (const url of files) {
           const res = await fetch(url);
           if (!res.ok) throw new Error('http ' + res.status);
-          addTile(await res.json());
+          addTile(unpackRoads(await res.json()));
         }
         await loadWideTile(key);
         if (cbKeys.has(key) && !wideCbKeys.size) loadWideChungbuk();   // 충북 wide 타일이 아직 없으면 예전 통짜 파일 사용
