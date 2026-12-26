@@ -1374,10 +1374,25 @@
       if (lastPos) checkAhead(lastPos[0], lastPos[1], lastFix.accuracy, lastFix.speed);
     }
 
+    // 도로명주소 자료의 폭이 실제와 다르다고 대원이 확인한 도로: 좁은 도로에서 빼고 w(m) 도로로 다룸 (이름, 자료 폭, 시작점 100m 안이 모두 맞을 때만)
+    const ROAD_FIX = [
+      { n: '양화길', b: 4, x: 127.44698, y: 36.10014, m: 2000, w: 6 },   // 금산읍 양지리~금성면 화림리 본선 3.1km, 왕복 2차선 (2026-12-26 확인)
+    ];
+    function roadFix(f) {
+      const p = f.c && f.c[0] && f.c[0][0];
+      if (!p) return null;
+      const r = ROAD_FIX.find(q => q.n === f.n && q.b === Number(f.b) && Math.hypot((p[0] - q.x) * 90000, (p[1] - q.y) * 110540) < 100);
+      if (!r) return null;
+      let len = 0;
+      f.c.forEach(l => { for (let i = 1; i < l.length; i++) len += Math.hypot((l[i][0] - l[i - 1][0]) * 90000, (l[i][1] - l[i - 1][1]) * 110540); });
+      return len >= r.m ? r : null;   // 이름이 같은 짧은 샛길은 그대로 둠
+    }
     function addTile(data) {
       (data.f || []).forEach(f => {
         if (seenIds.has(f.i)) return;
         seenIds.add(f.i);
+        const fx = roadFix(f);
+        if (fx) { addWideTile({ f: [{ i: 'fix' + f.i, n: f.n, b: fx.w, c: f.c }] }); return; }
         const bt = Number(f.b);
         f.c.forEach(line => {
           let minLat = 90, maxLat = -90, minLng = 180, maxLng = -180;
