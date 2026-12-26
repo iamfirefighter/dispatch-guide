@@ -1916,7 +1916,7 @@
       const isLowSpeed = kmh < LOW_SPEED_KMH;
       const isHighSpeed = kmh >= HIGH_SPEED_KMH;
       const fast = kmh >= FAST_KMH;
-      const segs = nearbySegs(lat, lng, AHEAD_DIST + CORRIDOR_M);
+      const segs = nearbySegs(lat, lng, AHEAD_DIST + CORRIDOR_M).filter(sg => !/자전거|산책/.test(sg.rn || ''));   // 자전거길·산책로는 차가 안 다니므로 주행 중 경고에서 뺌
       const quiet = new Set(segs.filter(satAiQuietSeg));   // AI 사진상 크게 넓은 구간: 도로폭 경고에서만 뺌 (급코너는 그대로 판정)
 
       let nearest = null, nd = Infinity;
