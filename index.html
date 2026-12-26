@@ -3956,6 +3956,8 @@
       const bad = h => h.cls === 'danger' && (h.kind === 'road' || h.culvert), b0 = (base || []).filter(bad);
       return (hz || []).some(h => bad(h) && !b0.some(b => dist(b.lat, b.lng, h.lat, h.lng) < 40));
     }
+    // 지금 길은 위험이 낮은데(5점 이하) 바꿔 갈 길이 높음(8점 이상)이면, 농로를 피하려고 더 위험한 길로 바꾸지 않음
+    const farmRiskier = (hz, base) => lowRisk(detourScore(base || [])) && detourScore(hz || []) >= 8;
     function farmHazards(pts, mask) {
       return farmRuns(pts, mask).slice(0, 3).map(r => {
         const ph = farmPhotoW(pts, r.i0, r.i1);
@@ -5083,7 +5085,7 @@
       if (farmOn) {
         const sec = c => Number(c.d.duration || 0) - o.duration;
         const alts = res.concat(trefs.filter(t => !t.back && !res.includes(t))).filter(c => !farmBad(c.d.path));
-        const open = alts.filter(c => !farmBlocked(c.hz, o.hazards));
+        const pass = alts.filter(c => !farmBlocked(c.hz, o.hazards)), open = pass.filter(c => !farmRiskier(c.hz, o.hazards));
         const near = open.filter(c => sec(c) <= FARM_SLOW_S).sort((a, b) => detourScore(a.hz) - detourScore(b.hz) || sec(a) - sec(b)).slice(0, 3);
         if (near.length) {
           const b0 = ((await detourTail({ path: o.path })) || { bad: 1 }).bad;
@@ -5091,7 +5093,7 @@
         }
         if (seq !== detourSeq) return;
         const slow = open.filter(c => sec(c) > FARM_SLOW_S).sort((a, b) => sec(a) - sec(b))[0];
-        const why = near.length ? '다른 길은 끝부분 자료 부족' : slow ? `다른 길은 ${Math.ceil(sec(slow) / 60)}분 늦음` : alts.length ? '다른 길은 차 폭보다 좁은 곳 있음' : tGot.every(t => t[1]) ? '다른 길 없음' : '다른 길 못 찾음';
+        const why = near.length ? '다른 길은 끝부분 자료 부족' : slow ? `다른 길은 ${Math.ceil(sec(slow) / 60)}분 늦음` : pass.length ? '다른 길은 위험 높음' : alts.length ? '다른 길은 차 폭보다 좁은 곳 있음' : tGot.every(t => t[1]) ? '다른 길 없음' : '다른 길 못 찾음';
         if (farmPick) farmPick.d.farmPick = farm0;
         else if (o.data) { o.data.farmMsg = `폭 모르는 농로 ${farm0}m / ${why} / 진입 전 확인`; farmAlt = near[0] || slow || alts.sort((a, b) => sec(a) - sec(b))[0] || null; }
         window._farmDbg = { farm0, wps: wps.length, alts: alts.map(c => [c.name || c.w.rn, Math.round(sec(c)), Math.round(detourScore(c.hz)), farmBlocked(c.hz, o.hazards)]), pick: farmPick ? farmPick.name || farmPick.w.rn : null, why };   // 시험용
@@ -5796,7 +5798,7 @@
               if (farmBad(data.path)) {   // 폭 모르는 농로가 150m 이상이면, 3분 안쪽으로 늦고 차 폭보다 좁은 곳이 없는 카카오 길로 먼저 바꿈
                 const h0 = analyzeRouteBottlenecks(data.path);
                 const c = uniq.filter(a => !farmBad(a.d.path) && endGapM(a.d) <= endGapM(data) + END_OK_M && Number(a.d.duration || 0) - Number(data.duration || 0) <= FARM_SLOW_S)
-                  .map(a => ({ a, hz: analyzeRouteBottlenecks(a.d.path) })).filter(x => !farmBlocked(x.hz, h0)).sort((x, y) => detourScore(x.hz) - detourScore(y.hz))[0];
+                  .map(a => ({ a, hz: analyzeRouteBottlenecks(a.d.path) })).filter(x => !farmBlocked(x.hz, h0) && !farmRiskier(x.hz, h0)).sort((x, y) => detourScore(x.hz) - detourScore(y.hz))[0];
                 if (c) { c.a.d.farmPick = fD; c.a.d.farmOld = data; best = c.a; }
               }
               const farmDone = !!best;
