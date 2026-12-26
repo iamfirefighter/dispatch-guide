@@ -2281,12 +2281,19 @@
       if (!heriP) heriP = fetch('./data/heritage.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null).then(j => (j && Array.isArray(j.d)) ? j.d : []).catch(() => { heriP = null; return []; });
       return heriP;
     }
+    // 상세 정보는 시도별 파일(data/heri/시도코드.json, 키 "종목코드|지정번호", 값 [시대, 지정일, 수량, 소유, 관리, 소재지]). 광주·전남은 24 하나로 묶음
+    const heriDt = {};
+    function getHeriDetail(o) {
+      const p = (o.p === '36' || o.p === '52') ? '24' : o.p;
+      if (!heriDt[p]) heriDt[p] = fetch('./data/heri/' + p + '.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error('http ' + r.status); return r.json(); }).catch(() => { heriDt[p] = null; return null; });
+      return heriDt[p].then(j => j && (j[o.c + '|' + o.a + '|' + o.n] || j[o.c + '|' + o.a]));   // 광주·전남은 번호가 겹치는 것이 있어 이름까지 봄
+    }
     function heriNo(o) {
       if (!o.a || o.a.length < 8) return '';
       const n = parseInt(o.a.slice(0, 6), 10), sub = parseInt(o.a.slice(6, 8), 10);
       return n > 0 ? '제' + n + (sub > 0 ? '-' + sub : '') + '호' : '';
     }
-    function heriInfoBox(o) {
+    function heriInfoBox(o, onFill) {
       const box = document.createElement('div');
       box.style.cssText = 'padding:10px 12px;font-size:13px;line-height:1.55;min-width:220px;max-width:340px;box-sizing:border-box;word-break:keep-all;overflow-wrap:anywhere;';
       const t = document.createElement('b'); t.style.fontSize = '14px'; t.textContent = o.n; box.appendChild(t);
@@ -2300,10 +2307,11 @@
       box.appendChild(btn);
       if (o.a && o.c && o.p) {
         const wait = document.createElement('div'); wait.style.cssText = 'margin-top:3px;font-size:12px;color:#64748b;'; wait.textContent = '불러오는 중...'; more.appendChild(wait);
-        fetch('https://dispatch-guide.misty-mode-cd77.workers.dev/heritage-detail?kd=' + o.c + '&as=' + o.a + '&ct=' + o.p)
-          .then(x => x.json()).then(r => {
+        getHeriDetail(o)
+          .then(v => {
             more.textContent = '';
-            if (!r.ok || !r.name) return;
+            if (!v) return;
+            const r = { era: v[0], asdt: v[1], quan: v[2], poss: v[3], admin: v[4], lcad: v[5] };
             const fd = v => v && v.length === 8 ? v.slice(0, 4) + '.' + v.slice(4, 6) + '.' + v.slice(6) : v;
             const ln = parts => {
               const ps = parts.filter(p => p[1]); if (!ps.length) return;
@@ -2315,6 +2323,7 @@
             ln([['수량', r.quan], ['소유', r.poss]]);
             ln([['관리', r.admin]]);
             ln([['소재지', r.lcad]]);
+            if (onFill) onFill(box);
           }).catch(() => { more.textContent = ''; });
       }
       return box;
@@ -2345,7 +2354,8 @@
             el.addEventListener('click', ev => {
               ev.stopPropagation();
               if (rvPickerActive) { if (typeof window.moveRvPickerTo === 'function') window.moveRvPickerTo(pos); return; }
-              infoWin.setContent(heriInfoBox(o)); infoWin.setPosition(pos); infoWin.open(map);
+              // 말풍선 크기는 열 때 정해지므로, 상세 정보가 채워지면 다시 열어 크기를 맞춤 (그사이 닫거나 다른 핀을 눌렀으면 그대로 둠)
+              infoWin.setContent(heriInfoBox(o, box => { if (box.isConnected) { infoWin.close(); infoWin.setContent(box); infoWin.open(map); } })); infoWin.setPosition(pos); infoWin.open(map);
             });
           }
           o.el.style.transform = 'rotate(' + mapRotation + 'deg)';
