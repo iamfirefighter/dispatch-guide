@@ -5056,7 +5056,11 @@
           const eT = dT.path[dT.path.length - 1];
           const oeT = o.path && o.path.length ? o.path[o.path.length - 1] : null;
           const diffM = diffFrom(o.path);
-          if (diffM < 300) { nope(tw, '카카오와 비슷', Math.round(diffM)); continue; }
+          if (diffM < 300) {   // 다른 구간이 짧아도(도착 직전만 다름) 전체가 200m 이상 짧거나 위험 점수가 3점 이상 낮으면 후보로 남김
+            let keep = diffM >= 50 && Number(o.distance || 0) - Number(dT.distance || 0) >= 200;
+            if (!keep && diffM >= 50) { await ensureTilesForPath(dT.path); keep = s0Full - detourScore(analyzeRouteBottlenecks(dT.path)) >= 3; }
+            if (!keep) { nope(tw, '카카오와 비슷', Math.round(diffM)); continue; }
+          }
           if (trefs.some(t => diffFrom(t.d.path) < 300)) { nope(tw, '티맵 추천과 비슷'); continue; }
           if (dist(eT.lat, eT.lng, o.dLat, o.dLng) > 80 && !(oeT && dist(eT.lat, eT.lng, oeT.lat, oeT.lng) <= 40)) { nope(tw, '목적지 미도착', Math.round(dist(eT.lat, eT.lng, o.dLat, o.dLng))); continue; }
           await ensureTilesForPath(dT.path);
