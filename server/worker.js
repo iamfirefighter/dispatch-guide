@@ -66,7 +66,13 @@ export default {
         let st = env.REPORTS ? await env.REPORTS.get("heli:status", "json") : null;
         const admin = !!env.ADMIN_KEY && request.headers.get("X-Admin-Key") === env.ADMIN_KEY;   // 강제 새로고침(?refresh=1)은 관리자 비밀번호가 있을 때만
         if (!st || (q.get("refresh") && admin)) st = await refreshHeli(env);
-        return json({ ok: true, ...st }, 200, cors);
+        const er = env.REPORTS ? await env.REPORTS.get("heli:err", "json") : null;   // 마지막 실패 기록 (성공하면 지움)
+        // 오늘 자료가 아니면(새벽 4시 이후) 뒤에서 새로 받음. 30분에 한 번만 시도하고, 지금 요청에는 가진 자료를 바로 줌
+        const kst = new Date(Date.now() + 9 * 3600 * 1000), today = kst.toISOString().slice(0, 10).replace(/-/g, "");
+        const last = Math.max(Number(st.checked || 0), er ? Number(er.at || 0) : 0);
+        if (st.date < today && kst.getUTCHours() >= 4 && Date.now() - last > 30 * 60 * 1000) ctx.waitUntil(refreshHeliSafe(env, 1));
+        const lg = q.get("log") && env.REPORTS ? await env.REPORTS.get("heli:log", "json") : null;   // ?log=1 이면 최근 받기 기록도 줌
+        return json({ ok: true, ...st, ...(er ? { err: er } : {}), ...(q.get("log") ? { log: lg || [] } : {}) }, 200, cors);
       } catch (e) {
         return json({ ok: false, error: String(e.message || e) }, 502, cors);
       }
@@ -90,8 +96,8 @@ export default {
           const out = [];
           for (let page = 1; page <= 6; page++) {
             if (++calls > 40) throw new Error("too_many_calls");
-            const u = "http://www.khs.go.kr/cha/SearchKindOpenapiList.do?ccbaKdcd=" + k + "&ccbaCtcd=" + sd + "&pageUnit=500&pageIndex=" + page;
-            const rs = await fetch(u);
+            const u = "https://www.khs.go.kr/cha/SearchKindOpenapiList.do?ccbaKdcd=" + k + "&ccbaCtcd=" + sd + "&pageUnit=500&pageIndex=" + page;
+            const rs = await fetch(u, { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36", "Accept": "application/xml,text/xml,*/*;q=0.8" } });
             if (!rs.ok) throw new Error("khs_" + rs.status);
             const x = await rs.text();
             const items = x.split("<item>").slice(1);
@@ -130,7 +136,7 @@ export default {
         const ck = new Request("https://heritage.cache/dt/" + kd + "/" + as + "/" + ct);
         const hit = await cache.match(ck);
         if (hit) return json(await hit.json(), 200, cors);
-        const rs = await fetch("http://www.khs.go.kr/cha/SearchKindOpenapiDt.do?ccbaKdcd=" + kd + "&ccbaAsno=" + as + "&ccbaCtcd=" + ct);
+        const rs = await fetch("https://www.khs.go.kr/cha/SearchKindOpenapiDt.do?ccbaKdcd=" + kd + "&ccbaAsno=" + as + "&ccbaCtcd=" + ct, { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36", "Accept": "application/xml,text/xml,*/*;q=0.8" } });
         if (!rs.ok) return json({ ok: false, error: "khs_" + rs.status }, 502, cors);
         const x = await rs.text();
         const tag = (t) => { const m = x.match(new RegExp("<" + t + ">\\s*(?:<!\\[CDATA\\[)?\\s*([\\s\\S]*?)\\s*(?:\\]\\]>)?\\s*</" + t + ">")); return m ? m[1].trim() : ""; };
@@ -824,7 +830,7 @@ export default {
     return response;
   },
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(refreshHeli(env).catch(() => {}));
+    ctx.waitUntil(heliCron(env));   // 자동 실행 시각: 0 0-12 * * * (한국시간 9시~21시 매시 정각)
   },
 };
 
@@ -927,25 +933,68 @@ function parseHeli(xml) {
 }
 
 async function nfaGet(path) {
-  const r = await fetch(NFA + path, { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36", "Accept": "text/html,application/xhtml+xml,*/*;q=0.8", "Accept-Language": "ko-KR,ko;q=0.9", "Referer": "https://www.nfa.go.kr/nfa/news/firesafe/dailyresult" }, cf: { cacheTtl: 0 } });
+  const r = await fetch(NFA + path, { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36", "Accept": "text/html,application/xhtml+xml,*/*;q=0.8", "Accept-Language": "ko-KR,ko;q=0.9", "Referer": "https://www.nfa.go.kr/nfa/news/firesafe/dailyresult" }, cf: { cacheTtl: 0 }, signal: AbortSignal.timeout(20000) });
   if (!r.ok) throw new Error("nfa_http_" + r.status + " " + path);
   return r;
 }
 
+// 소방청이 보낸 내용이 이상할 때 무엇이 왔는지 한 줄로 적음 (상태, 종류, 크기, 앞부분 글)
+function heliWhat(r, body) {
+  const isText = typeof body === "string";
+  const raw = isText ? body : new TextDecoder().decode(new Uint8Array(body).subarray(0, 6000));
+  const txt = raw.slice(0, 20000).replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]*>/g, " ").replace(/[^\x20-\x7e\uac00-\ud7a3]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+  return " / " + r.status + " " + (r.headers.get("content-type") || "-") + " " + (isText ? body.length + "자" : body.byteLength + "B") + " / " + txt;
+}
+
+// 받기 기록: 최근 30건만 남김 (성공 "ok", 실패는 이유)
+async function heliLog(env, msg) {
+  try {
+    const lg = (await env.REPORTS.get("heli:log", "json")) || [];
+    lg.unshift({ at: Date.now(), msg });
+    await env.REPORTS.put("heli:log", JSON.stringify(lg.slice(0, 30)));
+  } catch (e) {}
+}
+
+// 매시 자동 실행: 오늘 자료를 이미 받았으면 쉬고, 아니면 30초 간격으로 세 번까지
+async function heliCron(env) {
+  const today = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10).replace(/-/g, "");
+  const st = await env.REPORTS.get("heli:status", "json");
+  if (st && st.date >= today) return st;
+  return await refreshHeliSafe(env, 3);
+}
+
+// 실패하면 다시 시도하고, 끝까지 안 되면 이유와 시각을 heli:err에 남김
+async function refreshHeliSafe(env, tries, waitMs = 30000) {
+  let msg = "";
+  for (let i = 0; i < tries; i++) {
+    if (i) await new Promise((ok) => setTimeout(ok, waitMs));
+    try {
+      const st = await refreshHeli(env);
+      if (await env.REPORTS.get("heli:err")) await env.REPORTS.delete("heli:err");
+      await heliLog(env, "ok " + st.date + (i ? " (" + (i + 1) + "번째)" : ""));
+      return st;
+    } catch (e) { msg = String((e && e.message) || e).slice(0, 300); }
+  }
+  await heliLog(env, msg);
+  try { await env.REPORTS.put("heli:err", JSON.stringify({ at: Date.now(), msg, tries })); } catch (e) {}
+  return null;
+}
+
 async function refreshHeli(env) {
-  const list = await (await nfaGet(`/nfa/news/firesafe/dailyresult`)).text();
+  const lr = await nfaGet(`/nfa/news/firesafe/dailyresult`), list = await lr.text();
   const ids = [...list.matchAll(/cntId=(\d+)/g)].map(m => +m[1]);
-  if (!ids.length) throw new Error("no_posts");
+  if (!ids.length) throw new Error("no_posts" + heliWhat(lr, list));
   const cnt = Math.max(...ids);
-  const det = await (await nfaGet(`/nfa/news/firesafe/dailyresult?boardId=${NFA_BOARD}&mode=view&cntId=${cnt}`)).text();
+  const dr = await nfaGet(`/nfa/news/firesafe/dailyresult?boardId=${NFA_BOARD}&mode=view&cntId=${cnt}`), det = await dr.text();
   const m = det.match(/Jnit_boardDownload\(\s*'\s*(\/board\/file\/[^'\s;]+)[^']*'[\s\S]{0,400}?class="fileOnm">([^<]*\.hwpx)/);
-  if (!m) throw new Error("hwpx_link_not_found");
+  if (!m) throw new Error("hwpx_link_not_found" + heliWhat(dr, det));
   const dm = m[2].match(/(\d{8})/);
   const date = dm ? dm[1] : "";
   const prev = env.REPORTS ? await env.REPORTS.get("heli:status", "json") : null;
   if (prev && prev.cnt === cnt && prev.date === date) { prev.checked = Date.now(); await env.REPORTS.put("heli:status", JSON.stringify(prev)); return prev; }
-  const buf = await (await nfaGet(m[1])).arrayBuffer();
-  const xml = await unzipEntry(buf, "Contents/section0.xml");
+  const fr = await nfaGet(m[1]), buf = await fr.arrayBuffer();
+  let xml;
+  try { xml = await unzipEntry(buf, "Contents/section0.xml"); } catch (e) { throw new Error(String((e && e.message) || e) + heliWhat(fr, buf)); }
   const st = { date, cnt, checked: Date.now(), sido: parseHeli(xml) };
   await env.REPORTS.put("heli:status", JSON.stringify(st));
   return st;
