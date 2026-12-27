@@ -3461,6 +3461,7 @@
     const END_M = (() => { const v = new URLSearchParams(location.search).get('endm'); const n = Number(v); return v !== null && v !== '' && isFinite(n) && n >= 0 && n <= 300 ? n : 300; })();   // 시험용: 주소 끝에 ?endm=150 을 붙이면 우회 점수에서 빼는 목적지 앞 구간이 150m로 줄어듦 (기본 300m)
     const GRAYOK = new URLSearchParams(location.search).get('grayok') === '1';   // 시험용: 주소 끝에 ?grayok=1 을 붙이면 이름만 없고 자료는 있는 끝 구간(이름 없는 길 250m 이상)은 회색 후보로 보지 않음
     const WIDEOVER_M = new URLSearchParams(location.search).get('wideover') === '1' ? 150 : 30;   // 시험용: 주소 끝에 ?wideover=1 을 붙이면 큰길과 겹친 좁은 길 구간을 150m 미만까지 경고에서 제외 (기본 30m)
+    const TAIL_MIN_M = 20;   // 경로 끝 좁은 골목이 이 길이(m) 이상이면 WIDEOVER 규칙으로 빼지 않고 경고함
     const WIDEOVER_SOFT_M = Math.max(60, WIDEOVER_M);   // 큰길 위에서 좁은 길과 겹친 구간이 이 길이(m) 미만이면 경고를 관심으로 낮춤 (WIDEOVER_M 미만은 제외)
     const WIDE_NEAR_M = 12;   // 큰길 중심선에서 이 거리(m) 안이면 넓은 큰길 위 경로로 봄 (왕복 큰길은 중심선과 차로가 5~9m 떨어질 수 있음)
     const NOFARM = new URLSearchParams(location.search).get('nofarm') === '1';   // 시험용: 주소 끝에 ?nofarm=1 을 붙이면 우회 탐색의 농로 제외 관문을 건너뜀
@@ -3951,8 +3952,8 @@
         if (!ws || !ws.length) continue;
         if (!onOsmFarm(p, ws) || hasRoadData(p) || onBigLine(p, ws)) continue;
         if (p.cumDist < pts[pts.length - 1].cumDist - 600 && hwNearAny(p.lat, p.lng, 40)) continue;   // 고속도로 선 40m 안은 옆 서비스도로 때문에 농로로 잡히는 일이 많아 제외 (목적지 앞 600m는 진입 전 확인이 필요해서 제외하지 않음)
-        if (cur && p.cumDist - cur.end <= FARM_JOIN_M) { cur.end = p.cumDist; cur.n++; cur.i1 = i; }
-        else { cur = { end: p.cumDist, n: 1, pt: p, i0: i, i1: i }; runs.push(cur); }
+        if (cur && p.cumDist - cur.end <= FARM_JOIN_M) { cur.end = p.cumDist; cur.n++; cur.i1 = i; cur.idx.push(i); }
+        else { cur = { end: p.cumDist, n: 1, pt: p, i0: i, i1: i, idx: [i] }; runs.push(cur); }
       }
       return runs.filter(r => r.n * 10 >= FARM_MIN_M && !farmOnBigRoad(pts, r));
     }
@@ -3960,14 +3961,22 @@
     const FARM_AVOID_M = 150, FARM_SLOW_S = 180, FARM_OK_W = 4, farmLenMemo = new WeakMap();
     function farmUnk(path) {
       if (!Array.isArray(path) || path.length < 2) return { m: 0, runs: [] };
-      const old = farmLenMemo.get(path); if (old) return old;
-      let out = { m: 0, runs: [] };
+      const vw = (VEHICLES[selectedVehicleKey] || VEHICLES.ladder).width;
+      const old = farmLenMemo.get(path); if (old && old.ver === satAiVer && old.vw === vw) return old;
+      let out = { m: 0, runs: [], ver: satAiVer, vw };
       try {
         const pts = interpolateRoutePoints(path, 5), end = pts[pts.length - 1].cumDist;
         for (const r of farmRuns(pts, orMask(hwOnMask(pts), nrOnMask(pts)))) {
           const ph = farmPhotoW(pts, r.i0, r.i1);
           if (ph && ph.w >= FARM_OK_W) continue;
-          const m = r.end >= end - 50 ? Math.max(0, Math.min(r.n * 10, end - 300 - r.pt.cumDist)) : r.n * 10;
+          const last = r.end >= end - 50, ai = satAiFarmRun(pts, r);
+          let m = last ? Math.max(0, Math.min(r.n * 10, end - 300 - r.pt.cumDist)) : r.n * 10;
+          if (ai) {
+            out.ai = true;
+            const on = r.idx.filter(i => !last || pts[i].cumDist < end - 300);
+            m = Math.max(0, m - on.filter(i => satAiFarmOk(pts[i])).length * 10);
+            if (on.some(i => { const a = satAiFarmAt(pts[i].lat, pts[i].lng); return a && a.w != null && a.w < vw; })) out.nar = true;
+          }
           if (m > 0) { out.m += m; out.runs.push([pts[r.i0], pts[(r.i0 + r.i1) >> 1], pts[r.i1]]); }
         }
         out.m = Math.round(out.m / 10) * 10;
@@ -3975,7 +3984,8 @@
       farmLenMemo.set(path, out);
       return out;
     }
-    const farmBad = path => !NOFARM && farmUnk(path).m >= FARM_AVOID_M;
+    const farmBad = path => { if (NOFARM) return false; const u = farmUnk(path); return u.m >= FARM_AVOID_M || !!u.nar; };
+    const farmName = path => { const u = farmUnk(path); return u.nar ? '차 폭보다 좁은 농로(AI 판독)' : u.ai ? `폭 4m가 안 되거나 모르는 농로 ${u.m}m` : `폭 모르는 농로 ${u.m}m`; };
     // 바꿔 갈 길에 차 폭(높이)보다 좁은 곳이 있나. 원래 길도 똑같이 지나는 곳(40m 안)은 빼고 봄
     function farmBlocked(hz, base) {
       const bad = h => h.cls === 'danger' && (h.kind === 'road' || h.culvert), b0 = (base || []).filter(bad);
@@ -3985,7 +3995,20 @@
     const farmRiskier = (hz, base) => lowRisk(detourScore(base || [])) && detourScore(hz || []) >= 8;
     function farmHazards(pts, mask) {
       return farmRuns(pts, mask).slice(0, 3).map(r => {
-        const ph = farmPhotoW(pts, r.i0, r.i1);
+        const ph = farmPhotoW(pts, r.i0, r.i1), ai = satAiFarmRun(pts, r);
+        if (ai) {
+          const vw = (VEHICLES[selectedVehicleKey] || VEHICLES.ladder).width, at = ai.at || r.pt, nar = ai.w != null && ai.w < vw, ok = ai.miss === 0 && !ai.dirt && ai.w >= FARM_OK_W;
+          const t = nar ? `AI 사진 판독 가장 좁은 곳 약 ${ai.w.toFixed(1)}m, 차 폭보다 좁음` : ai.dirt ? 'AI 사진 판독: 흙길 구간 있음' : ai.w != null ? `AI 사진 판독 가장 좁은 곳 약 ${ai.w.toFixed(1)}m` : 'AI 사진 판독 불가(가림·흐림)';
+          return {
+            kind: 'spot', farm: true, cls: ok ? 'caution' : nar ? 'danger' : 'warn', ...(ok ? { gray: true } : {}),
+            lat: at.lat, lng: at.lng, distFromStart: Math.round(at.cumDist),
+            rn: ok ? '농로' : '농로 확인 필요', bt: 0, photoW: ph ? ph.w : null, ai: { w: ai.w, s: ai.dirt ? '비포장' : '포장' },
+            title: (ok ? '농로 / ' : '농로 확인 필요 / ') + t,
+            aiTxt: `농로 ${r.n * 10}m 중 ${ai.n}곳 판독` + (ai.miss ? ' / 못 읽은 구간 있음' : '') + (ai.dirt ? ' / 흙길 구간 있음' : '') + ' / 사진만으로 본 값',
+            sub: `출발 기준 약 ${(at.cumDist / 1000).toFixed(1)}km / 진입 전 확인`,
+            badge: `${fmtDist(at.cumDist)} / 농로` + (ai.w != null ? `<br>항공사진 약 ${ai.w.toFixed(1)}m` : '') + (ai.dirt ? '<br>흙길' : '')
+          };
+        }
         const wTxt = ph ? `사진상 폭 약 ${ph.w.toFixed(1)}m${ph.dirt ? '(흙길)' : ''}` : '폭 자료 없음';
         return {
           kind: 'spot', farm: true, cls: 'warn',
@@ -4020,7 +4043,7 @@
       const vName = vAssumed ? '최대 차량' : v.name;
       const ASSUMED_WIDE_M = 6;   // 4m 이하 도로 데이터에 없는 길(4m 초과)의 가정 폭
       const points = interpolateRoutePoints(path, ROUTE_STEP_M);
-      const seenSeg = new Set();
+      const segRun = new Map();   // 도로 조각별 지금 상태(넓음 / 좁음 / 자료대로). AI 판독이 없으면 조각마다 한 번만 경고를 만듦
       const seenSpot = new Set();
       const hazards = [];
 
@@ -4063,38 +4086,45 @@
           dbgNote(sg, pt, '통과', d, minAlign);
 
           const segKey = `${sg.featId || sg.rn || ''}_${sg.bt}_${Math.round(sg.x1 * 10000)}_${Math.round(sg.y1 * 10000)}`;
-          if (!seenSeg.has(segKey)) {
-            seenSeg.add(segKey);
-            let cls = tierOf(sg.bt);
-            let detail = `도로폭 ${sg.bt.toFixed(1)}m (${TIERS[cls].name})`;
+          const rv = satAiAt(pt.lat, pt.lng, sg), rk = rv ? rv.k : '', run0 = segRun.get(segKey);
+          if (run0 && run0.split) run0.h.endD = Math.round(pt.cumDist);
+          if (!run0 || run0.rk !== rk) {
+            const bt = rk === 'narrow' ? rv.w : sg.bt;   // AI가 자료보다 좁게 읽은 곳은 AI 폭으로 판정
+            let cls = tierOf(bt);
+            let detail = `도로폭 ${bt.toFixed(1)}m (${TIERS[cls].name})`;
             let mtxt = TIERS[cls].name;
 
             if (v) {
-              const margin = +(sg.bt - v.width).toFixed(2);
+              const margin = +(bt - v.width).toFixed(2);
               cls = margin < 0 ? 'danger' : (margin <= 0.5 + 1e-6 ? 'warn' : 'caution');
               detail = margin < 0
-                ? `도로폭 ${sg.bt.toFixed(1)}m / ${vName} 전폭(${fmtMm(v.widthMm)}m)보다 ${Math.abs(margin).toFixed(2)}m 좁음`
-                : `도로폭 ${sg.bt.toFixed(1)}m / ${vName} 여유 +${margin.toFixed(2)}m`;
+                ? `도로폭 ${bt.toFixed(1)}m / ${vName} 전폭(${fmtMm(v.widthMm)}m)보다 ${Math.abs(margin).toFixed(2)}m 좁음`
+                : `도로폭 ${bt.toFixed(1)}m / ${vName} 여유 +${margin.toFixed(2)}m`;
               mtxt = margin < 0
                 ? `${vName} 전폭(${fmtMm(v.widthMm)}m)보다 ${Math.abs(margin).toFixed(2)}m 좁음`
                 : `${vName} 여유 +${margin.toFixed(2)}m`;
             }
 
             // 마커는 옆 도로 중심이 아니라 실제 최적경로 선 위(pt.lat, pt.lng)에 정확히 표시
-            hazards.push({
+            const wide = rk === 'wide';   // AI 사진상 크게 넓은 구간: 회색으로 남기고 점수에서는 뺌
+            const nh = {
               kind: 'road',
-              cls,
+              cls: wide ? 'caution' : cls,
+              ...(wide ? { gray: true, origCls: cls } : {}),
+              ...(rv ? { ai: rv, dataBt: sg.bt } : {}),
               lat: pt.lat,
               lng: pt.lng,
               distFromStart: Math.round(pt.cumDist),
               rn: sg.rn || '도로명 없음',
-              bt: sg.bt,
+              bt,
               ref: (() => { try { return refState(sg, pt.lat, pt.lng); } catch (e) { return null; } })(),
               satW: (() => { try { return refPhotoW(sg, pt.lat, pt.lng); } catch (e) { return null; } })(),
               mtxt,
               title: `${sg.rn || '협소 도로'} / ${detail}`,
-              badge: `${fmtDist(pt.cumDist)} / ${sg.bt.toFixed(1)}m`
-            });
+              badge: `${fmtDist(pt.cumDist)} / ${bt.toFixed(1)}m`
+            };
+            hazards.push(nh);
+            segRun.set(segKey, { rk, h: nh, split: !!run0 || !!rk });
           }
 
           // 3) 차종 선택 시, 실제 경로 진행 방향 앞쪽 끝점에 걸리는 급코너 / 막다른 길만 판정
@@ -4236,8 +4266,9 @@
       for (const h of roads) {
         const prev = merged[merged.length - 1];
         const gap = prev ? h.distFromStart - prev.lastDist : 1e9;
-        if (prev && prev.rn === h.rn && gap <= (h.rn === '도로명 없음' ? 60 : 150)) {
-          prev.lastDist = h.distFromStart;
+        if (prev && prev.rn === h.rn && !prev.gray === !h.gray && gap <= (h.rn === '도로명 없음' ? 60 : 150)) {
+          prev.lastDist = Math.max(prev.lastDist, h.endD ?? h.distFromStart);
+          if (h.ai && (!prev.ai || (h.ai.w ?? 99) < (prev.ai.w ?? 99))) { prev.ai = h.ai; prev.dataBt = h.dataBt; }   // 읽은 값 중 가장 좁은 것을 보여 줌
           if (h.ref === 'enter' || (h.ref && !prev.ref)) prev.ref = h.ref;
           if (h.satW != null) prev.satW = prev.satW == null ? h.satW : Math.min(prev.satW, h.satW);
           if (RANK[h.cls] < RANK[prev.cls] || (RANK[h.cls] === RANK[prev.cls] && h.bt < prev.bt)) {
@@ -4245,7 +4276,7 @@
           }
           prev.badge = `${fmtDist(prev.distFromStart)} / ${prev.bt.toFixed(1)}m`;
         } else {
-          h.lastDist = h.distFromStart;
+          h.lastDist = h.endD ?? h.distFromStart;
           merged.push(h);
         }
       }
@@ -4254,8 +4285,33 @@
       const dbgRemoved = [], dbgMerged = merged.map(h => [h.rn, h.bt, h.distFromStart, h.lastDist]);
       const ky2 = 110540;
       const nearW = (p, lim, nm) => { const kx = 111320 * Math.cos(toRad(p.lat)); return nearbyWideSegs(p.lat, p.lng, lim + 4).some(w => segDist(w, p.lat, p.lng, kx, ky2) <= lim && (!nm || w.rn === nm)); };
+      // 경로가 좁은 골목 안에서 끝나면, 골목이 시작되는 곳부터 끝까지를 재서 짧아도 경고를 남김 (나란한 큰길 위는 제외)
+      let tailAt = Infinity, tailRn = '', pure = 0; const tailLen = {}, tailTo = {}, endD = points.length ? points[points.length - 1].cumDist : 0;
+      for (let i = points.length - 1; i >= 0; i--) {
+        const p = points[i], kx = 111320 * Math.cos(toRad(p.lat));
+        const on = (list, lim) => {   // 진행 방향이 같은 가장 가까운 도로
+          let best = null, bd = lim;
+          for (const g of list) {
+            if (/자전거|산책/.test(g.rn || '')) continue;
+            const b12 = bearing(g.y1, g.x1, g.y2, g.x2), d = segDist(g, p.lat, p.lng, kx, ky2);
+            if (d <= bd && Math.min(angDiff(p.dir, b12), angDiff(p.dir, (b12 + 180) % 360)) <= ROUTE_ALIGN_DEG) { bd = d; best = g; }
+          }
+          return best && { rn: best.rn || '도로명 없음', d: bd };
+        };
+        const g = on(nearbySegs(p.lat, p.lng, ROUTE_ON_PATH_M + 4).filter(q => q.bt <= 4), ROUTE_ON_PATH_M);
+        if (!g && endD - p.cumDist < 10) continue;   // 맨 끝 점은 골목 선에서 조금 벗어날 수 있음
+        const w = g && on(nearbyWideSegs(p.lat, p.lng, WIDE_NEAR_M + 4), WIDE_NEAR_M);
+        if (!g || (w && w.d <= g.d + 4)) break;   // 큰길에서 막 갈라진 곳은 골목이 4m 넘게 더 가까우면 골목으로 봄
+        const rn = g.rn, next = i + 1 < points.length ? points[i + 1].cumDist : endD;
+        if (tailTo[rn] === undefined) tailTo[rn] = next;
+        tailLen[rn] = (tailLen[rn] || 0) + next - p.cumDist; tailAt = p.cumDist;
+        if (!w) pure += next - p.cumDist;
+      }
+      if (endD - tailAt < TAIL_MIN_M || pure < 10) tailAt = Infinity;
+      else tailRn = Object.keys(tailLen).sort((a, b) => tailLen[b] - tailLen[a])[0];   // 그중 가장 길게 달리는 골목만 (입구에서 스치는 옆 골목은 지금 규칙대로)
       for (let i = merged.length - 1; i >= 0; i--) {
         const h = merged[i];
+        if (tailRn && h.cls !== 'caution' && h.rn === tailRn && h.lastDist >= tailAt - 10) { tailRn = ''; if (!merged.some(g => g.gray && g.rn === h.rn && g.distFromStart > h.distFromStart)) h.lastDist = Math.max(h.lastDist, Math.round(tailTo[h.rn])); h.tail = true; continue; }
         const ov = h.lastDist - h.distFromStart;
         if (ov >= WIDEOVER_SOFT_M) {
           // 겹침이 긴 경우: 그 구간 경로 거의 전부가 같은 큰길 위이면 큰길에 겹쳐 그려진 좁은 길 자료로 보고 관심으로 낮춤
@@ -4311,6 +4367,7 @@
           h.badge = `${(h.title || '').split(' / ')[0]}<br>${(h.title || '').split(' / ')[1] || ''}`;
         }
       } catch (e) { console.warn('회전 마커 위치 보정 오류', e); }
+      merged.forEach(h => { if (h.ai) satAiApply(h, h.ai); });
       const out = merged.concat(spots);
       out.sort((a, b) => (RANK[a.cls] - RANK[b.cls]) || (a.distFromStart - b.distFromStart));
       return out;
@@ -4321,99 +4378,121 @@
     // 경고 등급은 AI 결과로 절대 낮추지 않는다(표시만 덧붙임). 한 경로에 3곳까지, 같은 곳(약 10m)은 휴대폰에 저장해 다시 묻지 않음.
     const SAT_AI_URL = ROUTE_API_BASE.replace(/\/route$/, '/sat-width');
     const SAT_TILE_PROXY = 'https://mxm4qpy3brd0bl1f.cx7.lambda-web.ap-northeast-2.on.aws/';
-    const SAT_AI_MAX = 10, SAT_AI_KEEP_MS = 90 * 864e5, SAT_AI_STORE = 'satAi_v1';
+    const SAT_AI_MAX = 60, SAT_AI_KEEP_MS = 90 * 864e5, SAT_AI_STORE = 'satAi_v1';
     let satAiOff = false;
     const satAiBusy = new Map();
-    const satAiKey = (lat, lng) => lat.toFixed(4) + ',' + lng.toFixed(4);
+    const satAiKey = (lat, lng, hz) => lat.toFixed(4) + ',' + lng.toFixed(4) + (hz ? '|' + (hz.rn || '') + '|' + hz.bt : '');
     function satAiLoad() { try { return JSON.parse(localStorage.getItem(SAT_AI_STORE) || '{}'); } catch (e) { return {}; } }
     function satAiSave(k, v) {
+      satAiPut(v);
       try {
         const all = satAiLoad(), now = Date.now();
         for (const q in all) if (!(now - all[q].t < SAT_AI_KEEP_MS)) delete all[q];
         all[k] = v; localStorage.setItem(SAT_AI_STORE, JSON.stringify(all));
       } catch (e) {}
     }
+    // 읽은 값을 자리로 찾기: 같은 도로(이름, 자료 폭)에서 16m 안의 가장 가까운 판독
+    let satAiGrid = null;
+    const satAiCell = (lat, lng) => Math.floor(lat * 2000) + '_' + Math.floor(lng * 2000);
+    let satAiVer = 0;   // 판독이 늘 때마다 1씩 (농로 길이 다시 계산)
+    function satAiPut(v) {
+      if (!v || v.la == null) return;
+      if (!satAiGrid) satAiInit();
+      const k = satAiCell(v.la, v.lo); if (!satAiGrid.has(k)) satAiGrid.set(k, []); satAiGrid.get(k).push(v); satAiVer++;
+    }
+    function satAiInit() { satAiGrid = new Map(); const all = satAiLoad(), now = Date.now(); for (const k in all) if (now - all[k].t < SAT_AI_KEEP_MS) satAiPut(all[k]); }
+    function satAiAt(lat, lng, sg) {
+      if (!satAiGrid) satAiInit();
+      if (!satAiGrid.size) return null;
+      const a = Math.floor(lat * 2000), b = Math.floor(lng * 2000); let best = null, bd = SAT_AI_NEAR_M;
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const v of satAiGrid.get((a + i) + '_' + (b + j)) || []) {
+        if (v.rn !== (sg.rn || '') || Math.abs(v.bt - sg.bt) > 0.01) continue;
+        const d = dist(lat, lng, v.la, v.lo); if (d <= bd) { bd = d; best = v; }
+      }
+      if (!best) return null;
+      // 사진에 주차된 차가 없어도 골목에는 차가 설 수 있으므로, '넓다'고 볼 때는 한쪽 주차 폭(2m)을 뺀 값으로 봄
+      const clear = best.w == null ? null : best.p || !(sg.bt > 0) ? best.w : best.w - SAT_PARK_M;
+      const k = best.w == null ? '' : clear - sg.bt > SAT_AI_FAR ? 'wide' : best.w < sg.bt - 0.5 ? 'narrow' : '';
+      return { w: best.w, s: best.s, c: best.c, k, e: best.e, p: best.p, id: best.la + ',' + best.lo };
+    }
+    // 길 찾기에 쓸 폭: AI가 크게 넓게 또는 더 좁게 읽었으면 그 값, 아니면 자료 폭
+    function satAiWidth(lat, lng, sg) { const r = sg.bt <= 4 ? satAiAt(lat, lng, sg) : null; return r && r.k ? r.w : sg.bt; }
+    // 농로 판독 (농로는 폭 자료가 없어 이름 '#농로'로 따로 저장)
+    const SAT_FARM = { rn: '#농로', bt: 0 };
+    const satAiFarmAt = (lat, lng) => satAiAt(lat, lng, SAT_FARM);
+    const satAiFarmOk = p => { const a = satAiFarmAt(p.lat, p.lng); return !!a && a.s !== '비포장' && a.w != null && a.w >= FARM_OK_W; };
+    function satAiFarmRun(pts, r) {   // 농로 한 구간의 판독 모음: 가장 좁은 폭과 그 자리, 흙길 여부, 못 읽은 점 수. 판독이 하나도 없으면 null
+      const o = { w: null, at: null, dirt: false, miss: 0, n: 0 }, seen = new Set();
+      for (const i of r.idx) {
+        const a = satAiFarmAt(pts[i].lat, pts[i].lng);
+        if (!a) { o.miss++; continue; }
+        seen.add(a.id);
+        if (a.s === '비포장') o.dirt = true;
+        if (a.w == null) { if (a.s !== '비포장') o.miss++; }
+        else if (o.w == null || a.w < o.w) { o.w = a.w; o.at = pts[i]; }
+      }
+      o.n = seen.size; return o.n ? o : null;
+    }
+    function satAiFarmSpots(path) {   // 농로 구간도 처음부터 끝까지 약 30m 간격으로
+      const pts = interpolateRoutePoints(path, 5), out = [];
+      for (const r of farmRuns(pts, orMask(hwOnMask(pts), nrOnMask(pts)))) r.idx.forEach((i, k) => {
+        const p = pts[i];
+        if (satAiFarmAt(p.lat, p.lng) || out.some(q => dist(q.lat, q.lng, p.lat, p.lng) <= SAT_AI_NEAR_M)) return;
+        const j = r.idx[k + 1] != null && pts[r.idx[k + 1]].cumDist - p.cumDist <= 11 ? r.idx[k + 1] : i, q = pts[j];
+        out.push({ farm: true, d: q.cumDist, lat: q.lat, lng: q.lng, ...SAT_FARM });
+      });
+      return out;
+    }
+    const SAT_PARK_M = 2;
+    const SAT_AI_NEAR_M = 16, SAT_AI_REDO = 3;   // 점수가 3점 이상 바뀌면 길을 다시 비교
     const SAT_AI_FAR = 1.5;      // 사진이 자료보다 이만큼(m) 넘게 넓게 읽히면 '크게 다름' (5번 중 3번 이상 일치한 값만)
-    const SAT_AI_LONG_M = 300;   // 경로가 같은 좁은 도로를 이만큼 넘게 따라가면 '긴 조각': 앞쪽 여러 곳(10/60/110m)을 읽음
-    function satAiTarget(hz) { return (hz.kind === 'road' && (hz.cls === 'danger' || hz.cls === 'warn' || hz.gray || hz.aiMoved) && hz.bt > 0) || hz.farm; }
     // 결과를 경고에 붙임: aiTxt(창 안 설명), aiBadge(마커 아래 한 줄). title은 그대로(음성 안내 길이 유지)
     // 크게 다르면(짧은 조각만) 빨강·노랑을 회색 '확인 필요'로 바꿈: 등급은 관심으로 내려 경고음이 안 울림. 지도에서 지우지는 않음
     function satAiApply(hz, a) {
       hz.ai = a;
       const w = a.w != null ? a.w.toFixed(1) + 'm' : null;
       if (a.s === '비포장') { hz.aiTxt = 'AI 사진 판독: 비포장(흙길)으로 보임'; hz.aiBadge = '<br>항공사진: 흙길'; return; }
-      if (hz.farm) {
-        hz.aiTxt = w ? `AI 사진 판독: 약 ${w} (도로폭 자료 없음, 사진만으로 본 값)` : 'AI 사진 판독: 확인 불가(가림·흐림)';
-        hz.aiBadge = w ? `<br>항공사진 약 ${w}` : ''; return;
-      }
-      const d = hz.bt.toFixed(1) + 'm';
-      if (a.c === 'wider' && a.w - hz.bt > SAT_AI_FAR && !hz.aiLong) {
+      const bt0 = hz.dataBt ?? hz.bt, d = bt0.toFixed(1) + 'm';
+      const car = a.p && a.e != null && a.e - a.w >= 1 ? ` (주차된 차 빼고, 길 전체 약 ${a.e.toFixed(1)}m)` : '';
+      if (a.k === 'wide') {
         if (!hz.gray) { hz.gray = true; hz.origCls = hz.cls; hz.cls = 'caution'; }
-        hz.aiTxt = `도로폭 자료 ${d}와 다름 / AI 항공사진 판독 약 ${w} / 현장 확인 필요(경고음 끔, 원래 ${TIERS[hz.origCls] ? TIERS[hz.origCls].name : ''})`;
+        hz.aiTxt = `도로폭 자료 ${d}와 다름 / AI 항공사진 판독 약 ${w}${car} / 현장 확인 필요(경고음 끔, 원래 ${TIERS[hz.origCls] ? TIERS[hz.origCls].name : ''})`;
         hz.aiBadge = `<br>도로폭 자료와 다름<br>항공사진 약 ${w} · 현장 확인`; return;
       }
-      if (a.c === 'same') { hz.aiTxt = `자료 ${d} / AI 사진 판독 약 ${w} / 서로 일치`; hz.aiBadge = '<br>항공사진도 같음'; }
-      else if (a.c === 'narrower') { hz.aiTxt = `자료 ${d} / AI 사진 판독 약 ${w} / 사진이 더 좁음, 확인 필요`; hz.aiBadge = `<br>항공사진 약 ${w}(더 좁음)`; }
-      else if (a.c === 'wider') { hz.aiTxt = `자료 ${d} / AI 사진 판독 약 ${w} / 사진이 더 넓음, 확인 필요(경고는 자료 기준 유지)`; hz.aiBadge = `<br>항공사진 약 ${w}`; }
+      if (a.c === 'same') { hz.aiTxt = `자료 ${d} / AI 사진 판독 약 ${w}${car} / 서로 일치`; hz.aiBadge = '<br>항공사진도 같음'; }
+      else if (a.c === 'narrower') { hz.aiTxt = `자료 ${d} / AI 사진 판독 약 ${w}${car} / 사진이 더 좁음, 확인 필요`; hz.aiBadge = `<br>항공사진 약 ${w}(더 좁음)`; }
+      else if (a.c === 'wider') { hz.aiTxt = `자료 ${d} / AI 사진 판독 약 ${w}${car} / 사진이 더 넓음, 확인 필요(경고는 자료 기준 유지)`; hz.aiBadge = `<br>항공사진 약 ${w}`; }
       else { hz.aiTxt = `자료 ${d} / AI 사진 판독 불가(가림·흐림)`; hz.aiBadge = ''; }
     }
-    // 읽을 자리 정하기: 보통은 구간 안쪽 한 곳. 경로가 같은 좁은 도로를 300m 넘게 따라가면 앞쪽 10/60/110m 세 곳
-    function satAiPlan(hz, path) {
-      if (hz._aiPlan) return hz._aiPlan;
-      const one = [{ d: hz.distFromStart + 10, lat: hz.atLat ?? hz.lat, lng: hz.atLng ?? hz.lng }];
-      if (hz.farm || hz.kind !== 'road') return (hz._aiPlan = one);
-      try {
-        const pts = interpolateRoutePoints(path, 10);
-        const onRoad = p => { const kx = 111320 * Math.cos(toRad(p.lat)); return nearbySegs(p.lat, p.lng, 10).some(s => s.rn === hz.rn && Math.abs(s.bt - hz.bt) < 0.01 && segDist(s, p.lat, p.lng, kx, 110540) <= 6); };
-        let i = pts.findIndex(p => p.cumDist >= hz.distFromStart); if (i < 0) return (hz._aiPlan = one);
-        let last = pts[i].cumDist, k = i;
-        for (; k < pts.length && pts[k].cumDist - last <= 30; k++) if (onRoad(pts[k])) last = pts[k].cumDist;   // 30m 넘게 끊기면 끝
-        if (last - hz.distFromStart < SAT_AI_LONG_M) { one.endD = last; return (hz._aiPlan = one); }
-        const at = d => pts.find(p => p.cumDist >= d) || pts[pts.length - 1];
-        const plan = [10, 60, 110].map(o => { const p = at(hz.distFromStart + o); return { d: hz.distFromStart + o, lat: p.lat, lng: p.lng }; });
-        plan.runM = Math.round(last - hz.distFromStart);
-        return (hz._aiPlan = plan);
-      } catch (e) { return (hz._aiPlan = one); }
+    // 읽을 자리 정하기: 경로에서 자료 폭 4m 이하 도로를 달리는 구간을 처음부터 끝까지 약 30m 간격으로 (이미 읽은 곳은 뺌)
+    function satAiSpots(path) {
+      const pts = interpolateRoutePoints(path, 10), hw = hwOnMask(pts), out = [];
+      const segAt = p => {
+        const kx = 111320 * Math.cos(toRad(p.lat)); let best = null, bd = ROUTE_ON_PATH_M;
+        for (const g of nearbySegs(p.lat, p.lng, ROUTE_ON_PATH_M + 4)) {
+          if (isNaN(g.bt) || g.bt > 4 || /자전거|산책/.test(g.rn || '')) continue;
+          const d = segDist(g, p.lat, p.lng, kx, 110540);
+          if (d <= bd && Math.min(angDiff(p.dir, g.dir12), angDiff(p.dir, g.dir21)) <= ROUTE_ALIGN_DEG) { bd = d; best = g; }
+        }
+        if (best && nearbyWideSegs(p.lat, p.lng, ROUTE_ON_PATH_M + 4).some(w => { const b = bearing(w.y1, w.x1, w.y2, w.x2); return segDist(w, p.lat, p.lng, kx, 110540) <= bd && Math.min(angDiff(p.dir, b), angDiff(p.dir, (b + 180) % 360)) <= ROUTE_ALIGN_DEG; })) return null;   // 큰길 위
+        return best;
+      };
+      const sg = pts.map((p, i) => hw && hw[i] ? null : segAt(p)), same = (a, b) => a && b && a.rn === b.rn && a.bt === b.bt;
+      pts.forEach((p, i) => {
+        const g = sg[i]; if (!g || satAiAt(p.lat, p.lng, g) || out.some(q => q.rn === (g.rn || '') && q.bt === g.bt && dist(q.lat, q.lng, p.lat, p.lng) <= SAT_AI_NEAR_M)) return;
+        const q = same(sg[i + 1], g) ? pts[i + 1] : p;
+        out.push({ d: q.cumDist, lat: q.lat, lng: q.lng, rn: g.rn || '', bt: g.bt });
+      });
+      return out;
     }
-    // 긴 조각: 앞에서부터 2곳 이상 연달아 '크게 넓음'이면 경고를 처음 좁게(또는 못) 읽힌 자리 앞으로 옮김. 아니면 첫 자리 결과를 그대로 붙임
-    // 사진상 넓은 구간(자료와 크게 다름)을 '조용한 구간'으로 기억: 달리면서 울리는 실시간 도로폭 경고도 여기서는 끔
-    //  같은 도로명·같은 자료폭의 도로선이 이 구간 경로 15m 안에 있을 때만 해당 (다른 길은 그대로). 급코너 경고는 그대로 둠
-    const satAiQuietZones = [];
-    function satAiQuiet(hz, hazards, path, fromD, toD) {
-      try {
-        const pts = interpolateRoutePoints(path, 10).filter(p => p.cumDist >= fromD && p.cumDist <= toD).map(p => ({ lat: p.lat, lng: p.lng }));
-        if (!pts.length) return;
-        satAiQuietZones.push({ rn: hz.rn, bt: hz.bt, pts });
-        if (satAiQuietZones.length > 200) satAiQuietZones.shift();
-      } catch (e) {}
-    }
+    // 주행 중 도로폭 경고: 조각 전체가 AI 사진상 크게 넓을 때만 끔 (급코너 경고는 그대로)
     function satAiQuietSeg(sg) {
-      if (!satAiQuietZones.length || !sg || isNaN(sg.bt)) return false;
-      const la = (sg.y1 + sg.y2) / 2, ln = (sg.x1 + sg.x2) / 2;
-      return satAiQuietZones.some(z => z.rn === sg.rn && Math.abs(z.bt - sg.bt) < 0.01 && z.pts.some(q => dist(q.lat, q.lng, la, ln) <= 15));
-    }
-    function satAiDecide(hz, plan, vals, path, hazards) {
-      if (plan.length < 2) { satAiApply(hz, vals[0]); if (hz.gray) satAiQuiet(hz, hazards, path, hz.distFromStart - 10, (plan.endD ?? hz.distFromStart + 30) + 10); return; }
-      hz.aiLong = true;
-      const wide = v => v && v.c === 'wider' && v.w != null && v.w - hz.bt > SAT_AI_FAR;
-      let n = 0; while (n < vals.length && wide(vals[n])) n++;
-      if (n < 2) { satAiApply(hz, vals[0]); return; }
-      if (hz.aiMoved) return;
-      const newStart = n < plan.length ? Math.round((plan[n - 1].d + plan[n].d) / 2) : plan[n - 1].d + 40;
-      const ws = vals.slice(0, n).map(v => v.w), wMin = Math.min(...ws);
-      try {
-        const pts = interpolateRoutePoints(path, 5), at = d => pts.find(p => p.cumDist >= d) || pts[pts.length - 1];
-        const m = at(Math.max(0, newStart - 50)), inn = at(newStart + 10);
-        hz.lat = m.lat; hz.lng = m.lng; hz.atLat = inn.lat; hz.atLng = inn.lng;
-        const leadM = Math.round(Math.max(0, newStart - m.cumDist) / 10) * 10;
-        hz.badge = `${leadM >= 10 ? '이 앞 ' + leadM + 'm' : '여기부터'} / ${hz.bt.toFixed(1)}m`;
-        hz.lead = leadM >= 10 ? '이 앞 ' + leadM + 'm부터' : '여기부터';
-      } catch (e) {}
-      const enter = Math.round((newStart - hz.distFromStart) / 10) * 10;
-      satAiQuiet(hz, hazards, path, hz.distFromStart - 10, newStart);
-      hz.distFromStart = newStart; hz.aiMoved = true; hz.ai = vals[0];
-      hz.aiTxt = `자료 ${hz.bt.toFixed(1)}m(도로 전체 한 값) / AI 사진 판독: 진입 약 ${enter}m는 약 ${wMin.toFixed(1)}m 이상으로 넓음 / 경고를 좁아지는 곳으로 옮김` + (n >= plan.length ? ' / 그 안쪽은 사진 확인 안 됨' : '');
-      hz.aiBadge = `<br>입구 ${enter}m는 넓음(항공사진)`;
+      if (!sg || isNaN(sg.bt)) return false;
+      if (!satAiGrid) satAiInit();
+      if (!satAiGrid.size) return false;
+      const n = Math.max(1, Math.ceil(dist(sg.y1, sg.x1, sg.y2, sg.x2) / 15));
+      for (let i = 0; i <= n; i++) { const r = satAiAt(sg.y1 + (sg.y2 - sg.y1) * i / n, sg.x1 + (sg.x2 - sg.x1) * i / n, sg); if (!r || r.k !== 'wide') return false; }
+      return true;
     }
     // 정사영상 z19를 잘라 판독용 사진(672px, 하늘색 경로선, 분홍 자 A~E 8m 간격·14m·1m 눈금, 가운데 빨간 십자) 만들기
     async function satAiImage(lat, lng, path) {
@@ -4477,22 +4556,26 @@
       g.strokeStyle = '#ff1a1a'; g.lineWidth = 3; g.beginPath(); g.moveTo(W / 2 - 9, W / 2); g.lineTo(W / 2 + 9, W / 2); g.moveTo(W / 2, W / 2 - 9); g.lineTo(W / 2, W / 2 + 9); g.stroke();
       try { return { img: c.toDataURL('image/jpeg', 0.88).split(',')[1], mpp: mp / S }; } catch (e) { return null; }
     }
-    // 저장해 둔 결과는 마커 그리기 전에 바로 붙임 (회색으로 바뀐 경고가 있으면 순서를 다시 맞춤)
-    function satAiApplyCached(hazards, path) {
-      if (!Array.isArray(hazards) || !Array.isArray(path) || path.length < 2) return;
-      const all = satAiLoad(), now = Date.now();
-      let changed = false;
-      hazards.forEach(hz => {
-        if (hz.ai || !satAiTarget(hz)) return;
-        const plan = satAiPlan(hz, path);
-        const vals = plan.map(q => { const v = all[satAiKey(q.lat, q.lng)]; return v && now - v.t < SAT_AI_KEEP_MS ? v : null; });
-        if (vals.every(Boolean)) { satAiDecide(hz, plan, vals, path, hazards); changed = true; }
-      });
-      if (changed) hazards.sort((a, b) => (RANK[a.cls] - RANK[b.cls]) || (a.distFromStart - b.distFromStart));
+    // 교차로(다른 방향 도로가 12m 안에 있는 곳)이면, 같은 도로 위에서 20~40m 떨어진 교차로 아닌 자리를 돌려줌. 교차로가 아니면 null, 비킬 자리가 없으면 {}
+    function satAiAside(q, hz, path) {
+      const X = 12;
+      const cross = p => {
+        const kx = 111320 * Math.cos(toRad(p.lat));
+        return nearbySegs(p.lat, p.lng, X + 4).concat(nearbyWideSegs(p.lat, p.lng, X + 4)).some(g => {
+          if (/자전거|산책/.test(g.rn || '') || segDist(g, p.lat, p.lng, kx, 110540) > X) return false;
+          const b = bearing(g.y1, g.x1, g.y2, g.x2); return Math.min(angDiff(p.dir, b), angDiff(p.dir, (b + 180) % 360)) > 35;
+        });
+      };
+      const same = p => { const kx = 111320 * Math.cos(toRad(p.lat)); return nearbySegs(p.lat, p.lng, ROUTE_ON_PATH_M + 4).some(g => (g.rn || '') === hz.rn && g.bt === hz.bt && segDist(g, p.lat, p.lng, kx, 110540) <= ROUTE_ON_PATH_M && Math.min(angDiff(p.dir, g.dir12), angDiff(p.dir, g.dir21)) <= ROUTE_ALIGN_DEG); };
+      const pts = interpolateRoutePoints(path, 5); let i0 = -1, bd = 15;
+      pts.forEach((p, i) => { const d = dist(p.lat, p.lng, q.lat, q.lng); if (d < bd) { bd = d; i0 = i; } });
+      if (i0 < 0 || !cross(pts[i0])) return null;
+      return pts.filter(p => { const d = Math.abs(p.cumDist - pts[i0].cumDist); return d >= 20 && d <= 40 && same(p) && !cross(p); })
+        .sort((a, b) => Math.abs(a.cumDist - pts[i0].cumDist) - Math.abs(b.cumDist - pts[i0].cumDist))[0] || {};
     }
     // 한 자리 판독: 서버의 전국 공유 저장을 먼저 묻고(사진 없이), 없으면 사진을 만들어 보냄
     function satAiOne(q, hz, path) {
-      const k = satAiKey(q.lat, q.lng);
+      const k = satAiKey(q.lat, q.lng, hz);
       let job = satAiBusy.get(k);
       if (job) return job;
       job = (async () => {
@@ -4504,8 +4587,21 @@
           if (!im) return null;
           j = await ask({ img: im.img, mpp: im.mpp });
         }
+        // 교차로에서는 사진에 다른 길(큰길)이 섞이므로, 못 읽었거나 자료보다 크게 넓게 읽힌 값은 믿지 않고 같은 도로에서 20~40m 비켜 한 번 더 읽음 (값은 원래 자리에 붙임)
+        if (j && j.ok && j.r && !hz.farm && j.r.surface !== '비포장' && (j.r.width_m == null || j.r.width_m - hz.bt > SAT_AI_FAR)) {
+          const a = satAiAside(q, hz, path);
+          if (a) {
+            let j2 = null;
+            if (a.lat != null) {
+              base.lat = +a.lat.toFixed(5); base.lng = +a.lng.toFixed(5);
+              j2 = await ask({}).catch(() => null);
+              if (j2 && !j2.ok && j2.error === 'need_img') { const im = await satAiImage(a.lat, a.lng, path); j2 = im ? await ask({ img: im.img, mpp: im.mpp }).catch(() => null) : null; }
+            }
+            j = j2 && j2.ok && j2.r && j2.r.width_m != null ? j2 : { ok: true, r: { width_m: null, edge_m: null, parked: false, surface: '불명', check: 'no_read' } };   // 비켜서도 못 읽으면 자료 폭 그대로
+          }
+        }
         if (!j || !j.ok) { if (j && /key_missing|origin_not_allowed/.test(j.error || '')) satAiOff = true; return null; }
-        const v = { w: j.r.width_m, s: j.r.surface, c: j.r.check, t: Date.now() };
+        const v = { w: j.r.width_m, e: j.r.edge_m ?? j.r.width_m, p: !!j.r.parked, s: j.r.surface, c: j.r.check, t: Date.now(), la: +q.lat.toFixed(6), lo: +q.lng.toFixed(6), rn: hz.rn, bt: hz.bt };
         satAiSave(k, v);
         return v;
       })().catch(() => null).finally(() => setTimeout(() => satAiBusy.delete(k), 1000));
@@ -4522,24 +4618,21 @@
         return bd <= 100 ? bc : 0;
       } catch (e) { return 0; }
     }
-    // 경고 하나 판독: 자리(긴 조각은 3자리)마다 묻고, 결과를 붙인 뒤 지금 경로가 그대로면 다시 그림
-    async function satAiDo(hz, path, hazards) {
-      const plan = satAiPlan(hz, path);
-      const vals = await Promise.all(plan.map(q => satAiOne(q, hz, path)));
-      if (hz.ai || !vals[0]) return;
-      satAiDecide(hz, plan, vals.map(v => v || null), path, hazards);
-      if (activeRouteHazards === hazards && activeRouteData) {
-        hazards.sort((a, b) => (RANK[a.cls] - RANK[b.cls]) || (a.distFromStart - b.distFromStart));
-        renderRouteOnMap(activeRouteData.path, hazards, false);
-        if (hz.gray || hz.aiMoved) satAiRefreshUi(hazards);
-      }
+    // 읽은 폭으로 지금 경로의 경고를 다시 만들어 그림 (배열은 그대로 두고 내용만 바꿈: 목록·배너가 같은 배열을 씀)
+    function satAiRedraw(path) {
+      if (!activeRouteData || activeRouteData.path !== path) return false;
+      const hazards = activeRouteHazards, hz2 = analyzeRouteBottlenecks(path), old = hazards.map(h => h.title).filter(Boolean);
+      hazards.splice(0, hazards.length, ...hwHazFilter(hz2, activeRouteDest || {}));
+      renderRouteOnMap(path, hazards, false);
+      satAiRefreshUi(hazards, old);
+      return true;
     }
     // 회색으로 바뀌거나 옮긴 경고가 있으면: 위쪽 배너가 그 경고를 보여 주고 있을 때 남은 경고로 다시 쓰고, 열려 있는 주의사항 목록도 다시 그림
-    function satAiRefreshUi(hazards) {
+    function satAiRefreshUi(hazards, old) {
       try {
         const sm = banner.querySelector('small'), sub = sm ? sm.textContent : '';
         const cur = banner.textContent.slice(0, banner.textContent.length - sub.length);
-        const stale = hazards.some(z => (z.gray || z.aiMoved) && z.title && cur.indexOf(z.title) === 0);
+        const top0 = hazards[0], stale = (old || []).some(t => cur.indexOf(t) === 0) && !(top0 && top0.cls !== 'caution' && cur.indexOf(top0.title) === 0);   // 배너가 옛 경고를 보여 주고 있을 때만
         if (stale && activeRouteDest) {
           const top = hazards[0], ng = hazards.filter(z => z.gray).length;
           const note = ng ? ` / 도로폭 자료와 항공사진이 크게 다른 곳 ${ng}곳(현장 확인)` : '';
@@ -4549,33 +4642,98 @@
         if (sumPanel && sumPanel.classList.contains('show')) showSummaryList(hazards);
       } catch (e) {}
     }
-    // 좁은 길 경고(행안부 도로·농로) 중 현재 위치보다 앞에 남은 것을 가까운 것부터 2곳씩 차례로 읽음 (한 경로 최대 10곳, 급코너는 안 읽음)
-    // 중간에 경로를 바꾸거나 다시 찾아도 이미 지나온 경고에는 판독을 쓰지 않음. 경로가 바뀌면 이전 경로 읽기는 멈춤
+    // 경로에서 폭 4m 이하인 구간(과 농로)을 현재 위치 앞쪽부터 4곳씩 모두 읽음 (한 경로 최대 60곳, 급코너는 안 읽음)
+    // 다 읽으면 경고를 다시 만들고, 아직 출발 전인데 위험 점수가 크게 바뀌었으면 길을 다시 비교함 (출발한 뒤에는 길을 바꾸지 않음)
     let satAiRun = null;
+    const satAiDone = new WeakMap();   // 경로별로 이미 물어본 자리 (실패한 곳을 되풀이해 묻지 않음)
     function satAiRoute(path, hazards) {
       if (satAiOff || !navigator.onLine || !Array.isArray(path) || path.length < 2 || !Array.isArray(hazards)) return;
-      if (satAiRun === hazards) return;   // 이 경로는 이미 읽는 중 (다시 그릴 때마다 새로 시작하지 않음)
-      satAiRun = hazards;
-      hazards._aiN = hazards._aiN || 0;
-      const next = () => {
-        const posD = satAiPosD(path);
-        return hazards.filter(hz => satAiTarget(hz) && !hz.ai && !hz._aiTried && (hz.distFromStart || 0) >= posD - 20)
-          .sort((a, b) => (a.distFromStart || 0) - (b.distFromStart || 0))[0];
-      };
+      if (satAiRun === path) return;   // 이 경로는 이미 읽는 중 (다시 그릴 때마다 새로 시작하지 않음)
+      const st = satAiDone.get(path) || { asked: new Set(), n: 0, sc0: detourScore(hazards), fb0: farmBad(path) }; satAiDone.set(path, st);
+      const kOf = q => satAiKey(q.lat, q.lng, q);
+      const jobs = satAiSpots(path).concat(satAiFarmSpots(path))
+        .filter(q => !st.asked.has(kOf(q))).sort((a, b) => a.d - b.d);
+      if (!jobs.length) { setTimeout(() => { try { if (satAiRun !== path) satAiTrimEnd(path); } catch (e) {} }, 0); return; }   // 이미 다 읽은 길
+      satAiRun = path; let got = 0;
       const worker = async () => {
-        for (;;) {
-          if (satAiOff || satAiRun !== hazards || hazards._aiN >= SAT_AI_MAX) return;
-          const hz = next(); if (!hz) return;
-          hz._aiTried = true; hazards._aiN++;
-          try { await satAiDo(hz, path, hazards); } catch (e) {}
+        while (jobs.length) {
+          if (satAiOff || satAiRun !== path || st.n >= SAT_AI_MAX) return;
+          const q = jobs.shift(); if (q.d < satAiPosD(path) - 20) continue;   // 이미 지나온 곳은 안 읽음
+          st.asked.add(kOf(q)); st.n++;
+          if (await satAiOne(q, q, path)) { got++; if (got % 8 === 0 && jobs.length && satAiRun === path) satAiRedraw(path); }
         }
       };
-      Promise.all([worker(), worker()]).finally(() => { if (satAiRun === hazards) satAiRun = null; });
+      Promise.all([worker(), worker(), worker(), worker()]).then(async () => {
+        if (satAiRun !== path) return;
+        if (!got || !satAiRedraw(path)) return;
+        const best = await satAiCands(path, st);
+        if (satAiRun === path && !satAiRechoose(path, st, best)) satAiTrimEnd(path);
+      }).catch(() => {}).finally(() => { if (satAiRun === path) satAiRun = null; });
+    }
+    // 길을 바꾸기 전에 후보 길(최대 3개)의 좁은 구간도 먼저 읽음. 지금 길의 위험이 낮고 점수도 그대로면 안 읽음 (AI를 아낌)
+    //  돌려주는 값: 읽고 보니 지금 길보다 뚜렷이 나아진 후보가 있으면 true
+    const SAT_CAND_N = 3, SAT_CAND_MAX = 40;
+    async function satAiCands(path, st) {
+      const de = activeRouteDest; if (!de || de.hwLeg || (de._aiRedo || 0) >= 2 || satAiPosD(path) > 50) return false;
+      const now = detourScore(activeRouteHazards);
+      if (lowRisk(now) && Math.abs(now - st.sc0) < SAT_AI_REDO && farmBad(path) === st.fb0) return false;
+      for (let i = 0; i < 50 && !de._aiCand; i++) { await new Promise(r => setTimeout(r, 200)); if (satAiRun !== path) return false; }   // 우회 후보를 아직 찾는 중이면 최대 10초 기다림
+      const far = d => d.path !== path && d.path.some(p => distToPath(p.lat, p.lng, path).d > 30);
+      const L = (de._aiCand || []).filter(far).map(d => ({ d, a: detourScore(analyzeRouteBottlenecks(d.path)) })).sort((x, y) => x.a - y.a).slice(0, SAT_CAND_N);
+      const jobs = [], seen = new Set();
+      for (const c of L) for (const q of satAiSpots(c.d.path).concat(satAiFarmSpots(c.d.path))) { const k = satAiKey(q.lat, q.lng, q); if (!seen.has(k) && !st.asked.has(k) && !jobs.some(([z]) => z.rn === q.rn && z.bt === q.bt && dist(z.lat, z.lng, q.lat, q.lng) <= SAT_AI_NEAR_M)) { seen.add(k); jobs.push([q, c.d.path]); } }
+      jobs.splice(SAT_CAND_MAX);
+      window._aiCandLog = (window._aiCandLog || []).concat([[L.length, jobs.length]]);   // 시험용
+      const w = async () => { while (jobs.length && !satAiOff && satAiRun === path && satAiPosD(path) <= 50) { const [q, p] = jobs.shift(); await satAiOne(q, q, p); } };
+      await Promise.all([w(), w(), w(), w()]);
+      if (satAiRun !== path) return false;
+      for (const c of L) c.b = detourScore(analyzeRouteBottlenecks(c.d.path));
+      const good = L.filter(c => c.b < now * 0.9 && !(farmBad(c.d.path) && !farmBad(path))).sort((x, y) => x.b - y.b)[0];
+      if (good) de._aiPrev = (de._aiPrev || []).filter(d => d !== good.d).concat([good.d]);   // 폭을 다 읽은 가장 나은 후보는 다음 비교에서 놓치지 않음
+      return !lowRisk(now) && L.some(c => c.b <= now * 0.7 && c.a - c.b >= SAT_AI_REDO);
+    }
+    // 목적지 바로 옆(50m 안)까지 넓은 길로 갈 수 있는데, AI가 좁다고 확인한 골목으로 돌아 들어가면 넓은 길에서 안내를 끝냄
+    //  골목이 그냥 마지막 진입로인 곳(돌아가지 않음)과 AI가 못 읽은 곳은 그대로 둠
+    const SAT_END_M = 50, SAT_END_TAIL_M = 60;
+    function satAiTrimEnd(path) {
+      const de = activeRouteDest, da = activeRouteData;
+      if (!de || de.hwLeg || !da || da.path !== path || da.aiEnd) return false;
+      const pts = interpolateRoutePoints(path, 10), tot = pts.length ? pts[pts.length - 1].cumDist : 0, now = satAiPosD(path);
+      let q = null, qd = SAT_END_M;
+      for (const p of pts) {
+        const tail = tot - p.cumDist, d = dist(p.lat, p.lng, Number(de.y), Number(de.x));
+        if (d > qd || p.cumDist < now + 50 || tail < SAT_END_TAIL_M || tail < d * 2) continue;
+        const kx = 111320 * Math.cos(toRad(p.lat)), on = g => segDist(g, p.lat, p.lng, kx, 110540) <= ROUTE_ON_PATH_M && Math.min(angDiff(p.dir, bearing(g.y1, g.x1, g.y2, g.x2)), angDiff(p.dir, bearing(g.y2, g.x2, g.y1, g.x1))) <= ROUTE_ALIGN_DEG;
+        const wide = nearbySegs(p.lat, p.lng, ROUTE_ON_PATH_M + 4).some(g => !isNaN(g.bt) && on(g) && (g.bt > 4 || ((satAiAt(p.lat, p.lng, g) || {}).w ?? 0) > 4)) || nearbyWideSegs(p.lat, p.lng, ROUTE_ON_PATH_M + 4).some(on);
+        if (wide) { q = p; qd = d; }
+      }
+      if (!q) return false;
+      const nar = pts.filter(p => p.cumDist >= q.cumDist && nearbySegs(p.lat, p.lng, ROUTE_ON_PATH_M + 4).some(g => { if (isNaN(g.bt) || g.bt > 4 || segDist(g, p.lat, p.lng, 111320 * Math.cos(toRad(p.lat)), 110540) > ROUTE_ON_PATH_M) return false; const r = satAiAt(p.lat, p.lng, g); return r && r.w != null && r.w <= 4; })).length * 10;
+      if (nar < (tot - q.cumDist) / 2) return false;   // 남은 길의 절반 이상이 좁은 골목일 때만 (큰길로 돌아 짧은 골목으로 들어가는 곳은 그대로)
+      const cut = []; let c = 0;
+      for (let i = 0; i < path.length; i++) { if (i) c += dist(path[i - 1].lat, path[i - 1].lng, path[i].lat, path[i].lng); if (c >= q.cumDist) break; cut.push(path[i]); }
+      cut.push({ lat: q.lat, lng: q.lng });
+      const f = q.cumDist / tot;
+      da.aiEnd = Math.round(qd); da.path = cut; da.distance = Math.round(Number(da.distance || 0) * f); da.duration = Math.round(Number(da.duration || 0) * f);
+      window._lastRoutePath = cut;
+      satAiRedraw(cut);
+      const top = activeRouteHazards[0], sub = `넓은 길에서 안내 끝, 목적지까지 약 ${da.aiEnd}m / ${de.name} / ${(da.distance / 1000).toFixed(1)}km / 약 ${Math.max(1, Math.round(da.duration / 60))}분 / 주의 구간 ${activeRouteHazards.length}곳`;
+      if (top && (top.cls === 'danger' || top.cls === 'warn')) setBanner(top.cls, top.title, sub, true); else setBanner('caution', `출동경로 / ${de.name}`, sub, true);
+      return true;
+    }
+    function satAiRechoose(path, st, cand) {
+      const de = activeRouteDest; if (!de || de.hwLeg || (de._aiRedo || 0) >= 2) return false;
+      const sc = detourScore(activeRouteHazards);
+      if ((!cand && Math.abs(sc - st.sc0) < SAT_AI_REDO && farmBad(path) === st.fb0) || satAiPosD(path) > 50) return false;   // 점수가 크게 바뀌었거나, 농로를 피할지 말지가 바뀌었을 때만
+      de._aiRedo = (de._aiRedo || 0) + 1;
+      de._aiPrev = (de._aiPrev || []).concat([activeRouteData]);   // 폭을 다 읽은 이 길도 다음 비교에 넣음
+      window._aiRedoLog = (window._aiRedoLog || []).concat([[+st.sc0.toFixed(1), +sc.toFixed(1)]]);   // 시험용
+      setTimeout(() => { if (activeRouteData && activeRouteData.path === path) runRouteGuidance(de, false); }, 0);
+      return true;
     }
 
     function renderRouteOnMap(path, hazards, fitBounds) {
       activeRouteHazards = hazards || [];
-      try { satAiApplyCached(activeRouteHazards, path); } catch (e) {}
       syncCautionBtn();
       if (routePolyline) {
         routePolyline.setMap(null);
@@ -4706,6 +4864,7 @@
       return (!n || n === '도로명 없음') ? '이름 없는 길' : n;
     }
     function sumKind(h) {
+      if (h.gray && h.farm) return `농로 · 항공사진 약 ${h.ai.w.toFixed(1)}m · 현장 확인`;
       if (h.gray) return `도로폭 자료(${h.bt.toFixed(1)}m)와 다름 · 항공사진 약 ${h.ai && h.ai.w != null ? h.ai.w.toFixed(1) : '?'}m`;
       if (h.kind === 'road') return h.cls === 'danger' || h.cls === 'warn' ? '협소 도로' : '주의 도로';
       return (h.title || '').split(' / ')[1] || '회전 구간';
@@ -4756,16 +4915,28 @@
       if (sumPanel) sumPanel.querySelectorAll('.sbox.detour').forEach(e => e.remove());
     }
     // 위험 점수: 좁은 길은 길이 100m당 (차폭보다 좁음 3 / 경계 2 / 주의 0.5), 급코너와 막다른 길은 한 곳당 (위험 3 / 경계 2). 등급은 낮음 / 보통 / 높음
-    //  tot(경로 전체 길이 m)를 주면 목적지 앞 300m 안의 위험은 점수에서 뺌 (어느 경로로 가도 같은 구간이라 비교에서 제외)
-    function detourScore(hz, tot) {
+    //  tot(경로 전체 길이 m)와 endM을 주면 끝 endM 안의 위험은 점수에서 뺌 (두 경로가 끝에서 같이 지나는 구간, sharedEnd)
+    function detourScore(hz, tot, endM) {
       let sc = 0;
+      const cut = tot > 0 && endM > 0 ? tot - endM : Infinity;
       for (const h of hz) {
         if (h.farm) continue;   // 농로 확인 알림은 우회 점수에 넣지 않음
-        if (tot > 0 && h.distFromStart >= tot - END_M) continue;
-        if (h.kind === 'road') { const w0 = h.cls === 'danger' ? 3 : h.cls === 'warn' ? 2 : 0.5; sc += Math.max(30, (h.lastDist || h.distFromStart) - h.distFromStart + 30) / 100 * (h.ref === 'enter' ? Math.max(w0, 2) : w0); }   // 위성 참고 진입 주의는 최소 2점(경계)으로 셈
+        if (h.gray) continue;   // AI 사진상 넓은 구간은 점수에 넣지 않음
+        if (h.distFromStart >= cut) continue;
+        if (h.kind === 'road') { const w0 = h.cls === 'danger' ? 3 : h.cls === 'warn' ? 2 : 0.5; sc += Math.max(30, Math.min(cut, h.lastDist || h.distFromStart) - h.distFromStart + 30) / 100 * (h.ref === 'enter' ? Math.max(w0, 2) : w0); }   // 위성 참고 진입 주의는 최소 2점(경계)으로 셈
         else sc += h.cls === 'danger' ? 3 : (h.cls === 'warn' ? 2 : 0);
       }
       return sc;
+    }
+    // 두 경로가 목적지 앞에서 같이 지나는 길이(m, 최대 300m). 이 구간의 위험은 어느 쪽으로 가도 같아서 비교에서 뺌
+    function sharedEnd(a, b) {
+      if (!Array.isArray(a) || !Array.isArray(b) || a.length < 2 || b.length < 2) return 0;
+      const pts = interpolateRoutePoints(a, 10), ea = a[a.length - 1], eb = b[b.length - 1];
+      if (!pts.length || dist(ea.lat, ea.lng, eb.lat, eb.lng) > 30) return 0;   // 끝나는 곳이 다르면 끝까지 다 비교
+      const end = pts[pts.length - 1].cumDist;
+      let m = 0;
+      for (let i = pts.length - 1; i >= 0 && m < END_M; i--) { if (distToPath(pts[i].lat, pts[i].lng, b).d > 12) break; m = end - pts[i].cumDist; }
+      return Math.min(END_M, m);
     }
     // 위험 점수가 낮은(5점 이하) 경로끼리는 거리가 짧은 길을 먼저 안내. list = [{ d, sc }], 첫 번째가 지금 경로
     //  가장 빠른 길보다 3분 넘게 늦으면 제외, 거리 차이가 300m 안이면 더 빠른 길 (1분도 안 빠르면 지금 경로 유지)
@@ -4842,7 +5013,7 @@
         if (on) {
           // 앱 도로 자료에 이름과 폭이 있는 도로가 같은 자리에 있으면 농로로 세지 않음 (OSM 분류 오류 보완)
           const named = nearbySegs(p.lat, p.lng, 30).some(sg => sg.rn && sg.rn !== '도로명 없음' && !isNaN(sg.bt) && segDist(sg, p.lat, p.lng, kx, ky) <= 12);
-          if (!named && !onBigLine(p, ws)) { hit++; window._farmHit.push([+p.lat.toFixed(5), +p.lng.toFixed(5), Math.round(p.cumDist)]); }
+          if (!named && !onBigLine(p, ws) && !satAiFarmOk(p)) { hit++; window._farmHit.push([+p.lat.toFixed(5), +p.lng.toFixed(5), Math.round(p.cumDist)]); }
         }
       }
       return hit * 25;
@@ -4951,7 +5122,7 @@
     async function detourAi(o, valid, s0) {
       const hz = a => a.slice(0, 4).map(h => ({ n: sumName(h), w: h.bt, t: sumKind(h) }));
       const body = { orig: { min: Math.round(o.duration / 60), grade: detourGrade(s0), score: Math.round(s0), hz: hz(o.hazards) },
-        cands: valid.map((c, i) => ({ i, extraMin: c.extraMin, extraKm: c.extraKm, grade: c.grade, score: Math.round(c.score), left: hz(c.hz.filter(h => h.cls === 'danger' || h.cls === 'warn')), via: { n: c.w.rn || '이름 없음', w: c.w.bt },
+        cands: valid.map((c, i) => ({ i, extraMin: c.extraMin, extraKm: c.extraKm, grade: c.grade, score: Math.round(c.sc), left: hz(c.hz.filter(h => h.cls === 'danger' || h.cls === 'warn')), via: { n: c.w.rn || '이름 없음', w: c.w.bt },
           tail: { noData: Math.round(c.tail.unk / c.tail.n * 100), farm: Math.round(c.tail.farm / c.tail.n * 100), unnamedM: c.tail.unnamed } })) };
       window._detourAiBody = body;   // 시험용: AI에게 보내는 정보를 콘솔에서 복사할 수 있게 둠
       const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 4500);
@@ -5023,15 +5194,66 @@
       }
       return out;
     }
+    // 큰길로 도는 길: 앱 도로 폭 자료로 넓은 길 위주의 길을 직접 이어 보고, 지금 경로에서 벗어난 곳의 큰길 지점을 경유지로 씀 (실제 길은 카카오가 다시 찾음)
+    //  돌려주는 값: [[경유지, ...], ...] (한 줄이 길찾기 한 번, 최대 2번). 길이 5km가 넘으면 목적지 앞 5km만 봄
+    const BIGWAY_M = 5000, BIGWAY_JOIN_M = 14;
+    function bigWayPlans(o) {
+      const ky = 110540, kx = 111320 * Math.cos(toRad(o.dLat));
+      const all = interpolateRoutePoints(o.path, 20); if (all.length < 5) return [];
+      const end = all[all.length - 1], st = all.find(p => p.cumDist >= end.cumDist - BIGWAY_M) || all[0];
+      const X = lng => (lng - o.dLng) * kx, Y = lat => (lat - o.dLat) * ky;
+      const near = all.filter(p => p.cumDist >= st.cumDist), PAD = 900;
+      const x0 = Math.min(...near.map(p => X(p.lng))) - PAD, x1 = Math.max(...near.map(p => X(p.lng))) + PAD, y0 = Math.min(...near.map(p => Y(p.lat))) - PAD, y1 = Math.max(...near.map(p => Y(p.lat))) + PAD;
+      const cLat = o.dLat + (y0 + y1) / 2 / ky, cLng = o.dLng + (x0 + x1) / 2 / kx, R = Math.max(x1 - x0, y1 - y0) / 2;
+      // 도로 조각을 약 20m 점으로 나누고, 조각 끝은 14m 안의 다른 도로 점과 이음
+      const N = [], cell = new Map(), key = (x, y) => Math.floor(x / BIGWAY_JOIN_M) + '_' + Math.floor(y / BIGWAY_JOIN_M), ends = [];
+      const cost = bt => bt >= 6 ? 1 : bt > 4 ? 1.3 : bt > 3 ? 4 : 9;
+      const add = (x, y, sg) => { const i = N.length; N.push({ x, y, sg, bt: satAiWidth(o.dLat + y / ky, o.dLng + x / kx, sg), e: [] }); const k = key(x, y); if (!cell.has(k)) cell.set(k, []); cell.get(k).push(i); return i; };
+      const link = (a, b, c) => { const w = Math.hypot(N[a].x - N[b].x, N[a].y - N[b].y) * c; N[a].e.push(b, w); N[b].e.push(a, w); };
+      for (const sg of nearbySegs(cLat, cLng, R).concat(nearbyWideSegs(cLat, cLng, R))) {
+        if (isNaN(sg.bt) || /자전거|산책/.test(sg.rn || '')) continue;
+        const ax = X(sg.x1), ay = Y(sg.y1), bx = X(sg.x2), by = Y(sg.y2);
+        if (Math.max(ax, bx) < x0 || Math.min(ax, bx) > x1 || Math.max(ay, by) < y0 || Math.min(ay, by) > y1) continue;
+        const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 20)); let pv = -1;
+        for (let i = 0; i <= n; i++) { const id = add(ax + (bx - ax) * i / n, ay + (by - ay) * i / n, sg); if (pv >= 0) link(pv, id, Math.max(cost(N[pv].bt), cost(N[id].bt))); if (i === 0 || i === n) ends.push(id); pv = id; }
+      }
+      if (!N.length) return [];
+      const around = (x, y, r) => { const q = Math.ceil(r / BIGWAY_JOIN_M), cx = Math.floor(x / BIGWAY_JOIN_M), cy = Math.floor(y / BIGWAY_JOIN_M), out = []; for (let i = -q; i <= q; i++) for (let j = -q; j <= q; j++) for (const k of cell.get((cx + i) + '_' + (cy + j)) || []) { const d = Math.hypot(N[k].x - x, N[k].y - y); if (d <= r) out.push([k, d]); } return out; };
+      for (const a of ends) for (const [b] of around(N[a].x, N[a].y, BIGWAY_JOIN_M)) if (N[a].sg !== N[b].sg) link(a, b, Math.max(cost(N[a].bt), cost(N[b].bt)) + 0.5);
+      const S = around(X(st.lng), Y(st.lat), 60), T = new Map(around(X(end.lng), Y(end.lat), 60));
+      if (!S.length || !T.size) return [];
+      // 가장 싼 길 (좁은 길일수록 비쌈)
+      const D = new Float64Array(N.length).fill(Infinity), P = new Int32Array(N.length).fill(-1), H = [];
+      const push = (d, i) => { let k = H.length; H.push([d, i]); while (k) { const p = (k - 1) >> 1; if (H[p][0] <= H[k][0]) break; [H[p], H[k]] = [H[k], H[p]]; k = p; } };
+      const pop = () => { const r = H[0], l = H.pop(); if (H.length) { H[0] = l; let k = 0; for (;;) { let m = 2 * k + 1; if (m >= H.length) break; if (m + 1 < H.length && H[m + 1][0] < H[m][0]) m++; if (H[k][0] <= H[m][0]) break; [H[k], H[m]] = [H[m], H[k]]; k = m; } } return r; };
+      for (const [i, d] of S) if (d * 4 < D[i]) { D[i] = d * 4; push(D[i], i); }
+      let goal = -1, gd = Infinity;
+      while (H.length) {
+        const [d, i] = pop(); if (d > D[i]) continue; if (d >= gd) break;
+        if (T.has(i) && d + T.get(i) * 4 < gd) { gd = d + T.get(i) * 4; goal = i; }
+        const e = N[i].e; for (let k = 0; k < e.length; k += 2) { const nd = d + e[k + 1]; if (nd < D[e[k]]) { D[e[k]] = nd; P[e[k]] = i; push(nd, e[k]); } }
+      }
+      if (goal < 0) return [];
+      const W = []; for (let i = goal; i >= 0; i = P[i]) W.push(i); W.reverse();
+      // 지금 경로에서 60m 넘게 벗어난 폭 4m 넘는 도로 위 점들. 벗어난 길이가 200m가 안 되면 같은 길로 봄
+      let cum = 0; const off = [], off2 = [];
+      W.forEach((i, k) => { if (k) cum += Math.hypot(N[i].x - N[W[k - 1]].x, N[i].y - N[W[k - 1]].y); const lat = o.dLat + N[i].y / ky, lng = o.dLng + N[i].x / kx; const dp = distToPath(lat, lng, o.path).d, q = { lat, lng, rn: N[i].sg.rn || '', bt: N[i].bt, at: cum }; if (q.bt > 4 && dp > 60) off.push(q); if (q.bt > 3 && dp > 25) off2.push(q); });
+      window._bigWay = { n: N.length, path: W.map(i => ({ lat: o.dLat + N[i].y / ky, lng: o.dLng + N[i].x / kx, bt: N[i].sg.bt, rn: N[i].sg.rn })), m: Math.round(cum), off: off.length };   // 시험용
+      if (off.length < 8) return off2.length >= 2 ? [[off2.reduce((a, b) => distToPath(b.lat, b.lng, o.path).d > distToPath(a.lat, a.lng, o.path).d ? b : a)]] : [];   // 바로 옆 골목으로 갈라지는 길은 가장 멀리 벗어난 점 하나만
+      const L = off[off.length - 1].at - off[0].at, pick = f => off.reduce((a, b) => Math.abs(b.at - off[0].at - L * f) < Math.abs(a.at - off[0].at - L * f) ? b : a);
+      const plans = [[pick(0.5)]]; if (L > 600) plans.unshift([pick(0.3), pick(0.8)]);
+      return plans;
+    }
     async function findDetour(o) {
       clearDetour();
       const seq = detourSeq;
       const s0Full = detourScore(o.hazards);
+      const aiDe = activeRouteDest; if (aiDe) aiDe._aiCand = null;
       if (!map) return;
       const refOnly = lowRisk(s0Full);   // 위험이 낮으면(5점 이하) 우회는 찾지 않고, 티맵 경로를 받아 짧은 길을 먼저 안내
-      let s0 = detourScore(o.hazards, Number(o.distance || 0));   // 후보와 비교할 때는 목적지 앞 300m를 뺀 점수로 비교
+      let s0 = detourScore(o.hazards, Number(o.distance || 0), END_M);   // 목적지 앞 300m를 뺀 점수 (둘레 경유지를 찾을지 정할 때만 씀)
       const tmapOnly = refOnly || !(s0 > 0);   // 끝 구간 말고는 위험이 없으면(목적지 앞 막다른 길처럼) 카카오 경유지 우회는 안 찾고, 티맵 경로만 전체 점수로 비교
-      if (tmapOnly) s0 = s0Full;
+      const base0 = m => detourScore(o.hazards, Number(o.distance || 0), m);   // 후보와 비교할 때: 두 길이 끝에서 같이 지나는 m만큼 뺀 지금 경로 점수
       const wps = detourWaypoints(o.dLat, o.dLng, o.path);
       // 낮은 통로가 경로에 있으면 그 통로 둘레(500 / 1000 / 1800m)에서도 경유지 후보를 찾음
       o.hazards.filter(h => h.culvert && (h.cls === 'danger' || h.cls === 'warn')).slice(0, 2).forEach(h => {
@@ -5039,19 +5261,20 @@
       });
       try { detourClusterWaypoints(o).forEach(w => { if (!wps.some(x => dist(x.lat, x.lng, w.lat, w.lng) < 60)) wps.push(w); }); } catch (e) { console.warn('우회 경유지 확장 오류', e); }   // 위험 구간 둘레의 좁은 도로 조각도 후보로
       if (tmapOnly) wps.length = 0;
-      const farmOn = farmBad(o.path), farm0 = farmUnk(o.path).m;   // 폭 모르는 농로가 150m 이상이면, 위험 점수와 상관없이 농로를 덜 지나는 길을 찾음
+      if (!refOnly) try { bigWayPlans(o).forEach(pl => wps.push({ ...pl[pl.length - 1], pts: pl, big: true })); } catch (e) { console.warn('큰길 찾기 오류', e); }
+      const farmOn = farmBad(o.path), farm0 = farmUnk(o.path).m, farmNar0 = !!farmUnk(o.path).nar;   // 폭 모르는 농로가 150m 이상이면, 위험 점수와 상관없이 농로를 덜 지나는 길을 찾음
       if (farmOn) farmWaypoints(o.path).forEach(w => { if (!wps.some(x => dist(x.lat, x.lng, w.lat, w.lng) < 60)) wps.push(w); });
       window._detourWhy = []; window._detourWps = wps.length;   // 시험용: 경유지별 탈락 이유 기록
       const nope = (w, r, x) => { window._detourWhy.push({ via: w.rn || '', lat: +Number(w.lat).toFixed(5), lng: +Number(w.lng).toFixed(5), r, x }); return null; };
       const res =(await Promise.all(wps.map(async w => {
         try {
-          const p = new URLSearchParams({ origin: `${o.oLng},${o.oLat}`, destination: `${o.dLng},${o.dLat}`, priority: ROUTE_PRIORITY, waypoints: `${w.lng},${w.lat}` });
+          const p = new URLSearchParams({ origin: `${o.oLng},${o.oLat}`, destination: `${o.dLng},${o.dLat}`, priority: ROUTE_PRIORITY, waypoints: (w.pts || [w]).map(q => `${q.lng},${q.lat}`).join('|') });
           let r, d;
           for (let t = 0; t < 2; t++) {   // 받기 실패하면 한 번 더 시도
             try { r = await fetch(`${ROUTE_API_BASE}?${p.toString()}`); d = await r.json(); break; } catch (e2) { if (t) throw e2; }
           }
           if (!r.ok || !d || d.ok === false || !Array.isArray(d.path) || d.path.length < 2) return nope(w, '경로 못 받음');
-          if (distToPath(w.lat, w.lng, d.path).d > 80) return nope(w, '경유지 미통과', Math.round(distToPath(w.lat, w.lng, d.path).d));                       // 경유지를 실제로 지났는지
+          { const off = Math.max(...(w.pts || [w]).map(q => distToPath(q.lat, q.lng, d.path).d)); if (off > 80) return nope(w, '경유지 미통과', Math.round(off)); }                       // 경유지를 실제로 지났는지
           const e = d.path[d.path.length - 1];
           const oe = o.path && o.path.length ? o.path[o.path.length - 1] : null;   // 원래 경로가 끝난 지점 (카카오가 목적지를 못 찍으면 근처에서 끝남)
           if (dist(e.lat, e.lng, o.dLat, o.dLng) > 80 && !(oe && dist(e.lat, e.lng, oe.lat, oe.lng) <= 40)) return nope(w, '목적지 미도착', Math.round(dist(e.lat, e.lng, o.dLat, o.dLng)));                        // 목적지에 도착하는지
@@ -5061,10 +5284,16 @@
           const tot = Number(d.distance || 0);
           await ensureOsmTiles(d.path);
           { await ensureTilesForPath(o.path); const f0 = osmFarmLen(o.path, Number(o.distance || 0) - 300); const fl = osmFarmLen(d.path, tot - 300); if (!NOFARM && fl - f0 >= 150) return nope(w, '농로 150m', { len: Math.round(fl), base: Math.round(f0), pts: window._farmHit.filter((_, i) => i % 3 === 0) }); }   // 원래 경로가 이미 지나는 농로는 빼고, 우회로가 농로를 150m 넘게 더 지날 때만 제외                            // 농로(임도 포함) / 비포장 위를 150m 넘게 지나는 경로는 제외 (목적지 앞 300m는 뺌)
-          const sc = detourScore(hz, tot);
-          return { w, d, hz, score: sc, grade: detourGrade(sc), extraMin: Math.round((Number(d.duration || 0) - o.duration) / 60), extraKm: Math.round((Number(d.distance || 0) - Number(o.distance || 0)) / 100) / 10 };
+          const same = sharedEnd(d.path, o.path), sc = detourScore(hz);
+          return { w, d, hz, sc, score: detourScore(hz, tot, same), s0: base0(same), grade: detourGrade(sc), extraMin: Math.round((Number(d.duration || 0) - o.duration) / 60), extraKm: Math.round((Number(d.distance || 0) - Number(o.distance || 0)) / 100) / 10 };
         } catch (er) { return nope(w, '오류', String(er)); }
       }))).filter(Boolean);
+      // AI가 폭을 다 읽은 앞서 안내한 길: 다시 비교할 때 놓치지 않게 후보로 넣음
+      for (const d of (o.data && activeRouteData === o.data && activeRouteDest && activeRouteDest._aiPrev) || []) {
+        if (d.path === o.path || !d.path.some(p => distToPath(p.lat, p.lng, o.path).d > 30)) continue;
+        const hz = analyzeRouteBottlenecks(d.path), sc = detourScore(hz), same = sharedEnd(d.path, o.path);
+        res.push({ w: { rn: 'AI가 확인한 길', bt: 0, lat: o.dLat, lng: o.dLng }, prev: true, d, hz, sc, score: detourScore(hz, Number(d.distance || 0), same), s0: base0(same), grade: detourGrade(sc), extraMin: Math.round((Number(d.duration || 0) - o.duration) / 60), extraKm: Math.round((Number(d.distance || 0) - Number(o.distance || 0)) / 100) / 10 });
+      }
       // 티맵 추천 / 최단거리 경로도 후보로 넣음: 같은 걸러내기와 점수를 거치고, 카카오 경로(와 먼저 넣은 티맵 경로)와 300m 이상 다를 때만
       const trefs = [];   // 버튼으로 보여 줄 티맵 경로들. 150도 이상 되돌아 꺾는 경로는 자동 추천에서만 빼고, 이유를 적어 버튼으로는 보여 줌
       const tGet = async so => {
@@ -5097,14 +5326,15 @@
           await ensureOsmTiles(dT.path);
           await ensureTilesForPath(o.path);
           const f0T = osmFarmLen(o.path, Number(o.distance || 0) - 300), flT = osmFarmLen(dT.path, totT - 300);
-          const scT = detourScore(hzT, tmapOnly ? 0 : totT);
-          const cT = { w: tw, name: nm, back, farmEx: NOFARM ? 0 : flT - f0T, sc: detourScore(hzT), note: back ? '되돌아가는 구간 있음' : '', d: dT, hz: hzT, score: scT, grade: detourGrade(scT), extraMin: Math.round((Number(dT.duration || 0) - o.duration) / 60), extraKm: Math.round((totT - Number(o.distance || 0)) / 100) / 10 };
+          const sameT = tmapOnly ? 0 : sharedEnd(dT.path, o.path), scT = detourScore(hzT, totT, sameT);
+          const cT = { w: tw, name: nm, back, farmEx: NOFARM ? 0 : flT - f0T, sc: detourScore(hzT), note: back ? '되돌아가는 구간 있음' : '', d: dT, hz: hzT, score: scT, s0: base0(sameT), grade: detourGrade(detourScore(hzT)), extraMin: Math.round((Number(dT.duration || 0) - o.duration) / 60), extraKm: Math.round((totT - Number(o.distance || 0)) / 100) / 10 };
           trefs.push(cT);
           if (back) nope(tw, '150도 급회전');
           else if (!NOFARM && flT - f0T >= 150) nope(tw, '농로 150m', { len: Math.round(flT), base: Math.round(f0T) });
           else res.push(cT);
         } catch (eT2) { console.warn('티맵 후보 오류', eT2); }
       }
+      if (seq === detourSeq && aiDe) aiDe._aiCand = res.map(c => c.d).concat([{ path: o.path, distance: o.distance, duration: o.duration }]);   // AI가 폭을 미리 읽을 후보 길
       // 위험이 낮은 길끼리는 짧은 길 먼저. 되돌아가는 길, 농로가 300m 넘게 늘어나는 길, 지금 경로보다 끝 500m 도로 자료가 많이 비는 길은 제외
       let farmPick = null, farmAlt = null;
       if (farmOn) {
@@ -5119,12 +5349,12 @@
         if (seq !== detourSeq) return;
         const slow = open.filter(c => sec(c) > FARM_SLOW_S).sort((a, b) => sec(a) - sec(b))[0];
         const why = near.length ? '다른 길은 끝부분 자료 부족' : slow ? `다른 길은 ${Math.ceil(sec(slow) / 60)}분 늦음` : pass.length ? '다른 길은 위험 높음' : alts.length ? '다른 길은 차 폭보다 좁은 곳 있음' : tGot.every(t => t[1]) ? '다른 길 없음' : '다른 길 못 찾음';
-        if (farmPick) farmPick.d.farmPick = farm0;
-        else if (o.data) { o.data.farmMsg = `폭 모르는 농로 ${farm0}m / ${why} / 진입 전 확인`; farmAlt = near[0] || slow || alts.sort((a, b) => sec(a) - sec(b))[0] || null; }
+        if (farmPick) { farmPick.d.farmPick = farm0 || 1; farmPick.d.farmPickTxt = farmName(o.path); }
+        else if (o.data) { o.data.farmMsg = `${farmName(o.path)} / ${why} / 진입 전 확인`; farmAlt = near[0] || slow || alts.sort((a, b) => sec(a) - sec(b))[0] || null; }
         window._farmDbg = { farm0, wps: wps.length, alts: alts.map(c => [c.name || c.w.rn, Math.round(sec(c)), Math.round(detourScore(c.hz)), farmBlocked(c.hz, o.hazards)]), pick: farmPick ? farmPick.name || farmPick.w.rn : null, why };   // 시험용
       }
-      const farmOk = c => !farmBad(c.d.path) || farmUnk(c.d.path).m < farm0 + FARM_AVOID_M;   // 짧은 길 / 우회 추천이 폭 모르는 농로를 150m 넘게 더 지나지 않게
-      const lim = Math.max(2, Math.min(DETOUR_MAX_EXTRA_MIN, Math.round(o.duration / 60 * DETOUR_MAX_EXTRA_RATIO)));
+      const farmOk = c => !farmBad(c.d.path) || (farmUnk(c.d.path).m < farm0 + FARM_AVOID_M && (farmNar0 || !farmUnk(c.d.path).nar));   // 짧은 길 / 우회 추천이 폭 모르는 농로를 150m 넘게 더 지나지 않게
+      const lim = s0Full >= 20 ? DETOUR_MAX_EXTRA_MIN : Math.max(2, Math.min(DETOUR_MAX_EXTRA_MIN, Math.round(o.duration / 60 * DETOUR_MAX_EXTRA_RATIO)));
       let short = null, sPool = farmPick ? [] : trefs.filter(t => !t.back && farmOk(t) && t.farmEx < SHORT_FARM_M && (refOnly || t.extraMin <= lim)), baseBad = null;
       const base = { d: { path: o.path, distance: o.distance, duration: o.duration }, sc: s0Full };
       while (sPool.length) {
@@ -5142,7 +5372,7 @@
         if (o.onRef) o.onRef(trefs, farmPick || short, farmAlt);
         return;
       }
-      const better = res.filter(c => c.score <= s0 * 0.7 && farmOk(c)).sort((a, b) => a.score - b.score || a.extraMin - b.extraMin);
+      const better = res.filter(c => c.score <= c.s0 * (c.prev ? 0.9 : 0.7) && farmOk(c)).sort((a, b) => a.sc - b.sc || a.extraMin - b.extraMin);
       const valid = better.filter(c => c.extraMin <= lim);
       // 목적지 앞 500m 도로 자료 확인: 절반 이상 자료 없음(또는 농로)이면 제외, 일부면 회색(AI가 판단, AI 없으면 제외)
       const pool = farmPick ? [] : valid.slice(0, 3);
@@ -5151,14 +5381,14 @@
       const cand = pool.filter(c => c.tail.bad < 0.5);
       cand.forEach(c => { c.gray = c.tail.bad >= 0.1 || (!GRAYOK && c.tail.unnamed >= 250); });
       window._detourDbg = res.map(c => ({ via: c.w.rn, bt: c.w.bt, score: Math.round(c.score), grade: c.grade, extraMin: c.extraMin, tail: c.tail && { noData: c.tail.unk, farm: c.tail.farm, road: c.tail.road, n: c.tail.n, unnamed: c.tail.unnamed } }));
-      window._detourLate = res.map(c => ({ via: c.w.rn, lat: +Number(c.w.lat).toFixed(5), lng: +Number(c.w.lng).toFixed(5), score: Math.round(c.score * 10) / 10, s0: Math.round(s0 * 10) / 10, ok70: c.score <= s0 * 0.7, extraMin: c.extraMin, lim, extraKm: c.extraKm, tailBad: c.tail ? Math.round(c.tail.bad * 100) : null }));   // 시험용: 규칙 통과 후보의 뒤 관문 기록
+      window._detourLate = res.map(c => ({ via: c.w.rn, lat: +Number(c.w.lat).toFixed(5), lng: +Number(c.w.lng).toFixed(5), score: Math.round(c.score * 10) / 10, s0: Math.round(c.s0 * 10) / 10, ok70: c.score <= c.s0 * 0.7, big: !!c.w.big, sc: Math.round(c.sc * 10) / 10, extraMin: c.extraMin, lim, extraKm: c.extraKm, tailBad: c.tail ? Math.round(c.tail.bad * 100) : null }));   // 시험용: 규칙 통과 후보의 뒤 관문 기록
       window._detourS0 = { full: Math.round(s0Full * 10) / 10, trim: Math.round(s0 * 10) / 10 };   // 시험용: 원래 경로 점수(전체 / 목적지 앞 300m 제외)
       console.log('우회 후보', Math.round(s0), detourGrade(s0), window._detourS0, window._detourDbg);
       let best = null, why = '';
       if (farmPick) best = farmPick;
       else if (short) best = short;
       else if (cand.length) {
-        const ai = await detourAi(o, cand, s0);
+        const ai = await detourAi(o, cand, s0Full);
         if (seq !== detourSeq) return;
         if (!ai) best = cand.find(c => !c.gray) || null;      // AI를 못 쓰면 회색 후보는 추천하지 않음
         else if (ai.pick !== null) { best = cand[ai.pick]; why = ai.reason; }
@@ -5169,7 +5399,7 @@
         line = best.w && best.w.tmap ? `${best.name} 경로 / 위험도 ${best.grade} / ${t}` : `위험도 ${best.grade} 경로 / ${t}`;
         if (farmPick) line = `폭 모르는 농로 ${farm0}m를 피하는 길 / ${t}`;
         const left = best.hz.filter(h => h.cls === 'danger' || h.cls === 'warn').slice(0, 2).map(h => sumName(h) + ' ' + sumKind(h)).join(', ');
-        sub = ['원래 위험도 ' + detourGrade(s0), left ? '남는 구간 / ' + left : '', why, '도로 자료 기준 참고'].filter(Boolean).join(' / ');
+        sub = ['원래 위험도 ' + detourGrade(s0Full), left ? '남는 구간 / ' + left : '', why, '도로 자료 기준 참고'].filter(Boolean).join(' / ');
         const ll = best.d.path.map(q => new kakao.maps.LatLng(q.lat, q.lng));
         detourPoly = new kakao.maps.Polyline({ map, path: ll, strokeWeight: 6, strokeColor: '#38bdf8', strokeOpacity: 0.9, strokeStyle: 'shortdash' });
       } else if (valid.length) {
@@ -5815,8 +6045,8 @@
             if (uniq.length) {
               await ensureTilesForPath(data.path);
               for (const a of uniq) await ensureTilesForPath(a.d.path);
-              const scoreOf = d => detourScore(analyzeRouteBottlenecks(d.path), Number(d.distance || 0));
-              const sRec = scoreOf(data);
+              const scoreOf = d => detourScore(analyzeRouteBottlenecks(d.path)), hzRec = analyzeRouteBottlenecks(data.path);
+              const sRec = scoreOf(data), recKm0 = Number(data.distance || 0);
               const f0 = osmFarmLen(data.path, Number(data.distance || 0) - 300);
               let best = null;
               const fD = farmUnk(data.path).m, okF = a => !farmBad(a.d.path) || farmUnk(a.d.path).m < fD + FARM_AVOID_M;   // 폭 모르는 농로를 150m 넘게 더 지나는 길은 고르지 않음
@@ -5829,9 +6059,11 @@
               const farmDone = !!best;
               for (const a of uniq) {
                 a.s = scoreOf(a.d);
+                const same = sharedEnd(a.d.path, data.path);   // 끝에서 같이 지나는 구간은 빼고 비교
+                a.lower = detourScore(analyzeRouteBottlenecks(a.d.path), Number(a.d.distance || 0), same) < detourScore(hzRec, recKm0, same) * 0.9;
                 a.extra = Number(a.d.duration || 0) - Number(data.duration || 0);
                 a.farm = Math.round(osmFarmLen(a.d.path, Number(a.d.distance || 0) - 300) - f0);   // 추천 경로보다 농로가 늘어난 길이
-                if (!farmDone && okF(a) && endGapM(a.d) <= endGapM(data) + END_OK_M && (NOFARM || a.farm < 150) && a.s < sRec * 0.9 && a.extra <= Math.max(120, Number(data.duration || 0) * 0.2) && (!best || a.s < best.s || (a.s === best.s && a.extra < best.extra))) best = a;
+                if (!farmDone && okF(a) && endGapM(a.d) <= endGapM(data) + END_OK_M && (NOFARM || a.farm < 150) && a.lower && a.s < sRec && a.extra <= Math.max(120, Number(data.duration || 0) * 0.2) && (!best || a.s < best.s || (a.s === best.s && a.extra < best.extra))) best = a;
               }
               if (!best && lowRisk(detourScore(analyzeRouteBottlenecks(data.path)))) {   // 위험이 낮으면 카카오 경로끼리도 짧은 길 먼저
                 const pool = uniq.filter(a => okF(a) && endGapM(a.d) <= endGapM(data) + END_OK_M && (NOFARM || a.farm < SHORT_FARM_M)).map(a => ({ a, d: a.d, sc: detourScore(analyzeRouteBottlenecks(a.d.path)) }));
@@ -6227,11 +6459,11 @@
 
           try { loadSun(); } catch (e) {}
           const endM = destItem.hwLeg ? 0 : Math.round(endGapM(data));
-          const endTxt = (endM > 100 ? `목적지에서 ${endM}m 떨어진 곳에서 안내 끝, 현장 확인 / ` : '') + (data.endFix === 'TMAP' ? '티맵 경로로 안내 / ' : data.endFix === 'JOIN' ? '끝부분은 티맵 경로 / ' : '');
+          const endTxt = (data.aiEnd ? `넓은 길에서 안내 끝, 목적지까지 약 ${data.aiEnd}m / ` : endM > 100 ? `목적지에서 ${endM}m 떨어진 곳에서 안내 끝, 현장 확인 / ` : '') + (data.endFix === 'TMAP' ? '티맵 경로로 안내 / ' : data.endFix === 'JOIN' ? '끝부분은 티맵 경로 / ' : '');
           const shown = data, farmTxt = () => {   // 비교가 끝난 뒤에 정해지므로 보여 줄 때 만듦
             if (destItem.hwLeg) return '';
-            if (shown.farmPick) return `폭 모르는 농로 ${shown.farmPick}m를 피한 길로 안내 / `;
-            return shown.farmMsg ? shown.farmMsg + ' / ' : farmBad(shown.path) ? `폭 모르는 농로 ${farmUnk(shown.path).m}m / 진입 전 확인 / ` : '';
+            if (shown.farmPick) return `${shown.farmPickTxt || `폭 모르는 농로 ${shown.farmPick}m`}를 피한 길로 안내 / `;
+            return shown.farmMsg ? shown.farmMsg + ' / ' : farmBad(shown.path) ? `${farmName(shown.path)} / 진입 전 확인 / ` : '';
           };
           const altTxt = (data.farmPick ? '' : data.shortPick ? ' / 더 짧은 길로 안내' : destItem.altTime ? ' / 좁은 곳이 더 적은 경로로 안내' : '') + (isNightNow() ? ' / 야간 기준' : '');
           const dbgTxt = destItem.hwLeg ? ' / 고속도로' + (destItem.hwNote ? ' / ' + destItem.hwNote : '') + String(destItem.dbgAB || '').split(' / ').filter(t => t && !/OSRM|램프|직행|경유|거절|실패/.test(t)).map(t => ' / ' + t).join('') + '<span class="hwWarn">' + HW_WARN.replace('\n', '<br>') + '</span>' : '';
@@ -6264,7 +6496,7 @@
             ts.forEach(t => list.push({ name: t.name, note: t.note, d: t.d, sc: detourScore(t.hz || []), color: t.name === '티맵 최단' ? '#9333ea' : '#f97316' }));
             if (data.farmOld) list.push({ name: '농로 길', d: data.farmOld, sc: detourScore(analyzeRouteBottlenecks(data.farmOld.path)), color: '#b45309' });
             if (farmAlt && !list.some(x => x.d === farmAlt.d)) list.push({ name: '농로 피하는 길', d: farmAlt.d, sc: detourScore(farmAlt.hz || []), color: '#0d9488' });
-            list.forEach(x => { if (farmBad(x.d.path)) x.note = [x.note, `폭 모르는 농로 ${farmUnk(x.d.path).m}m`].filter(Boolean).join(' / '); });
+            list.forEach(x => { if (farmBad(x.d.path)) x.note = [x.note, farmName(x.d.path)].filter(Boolean).join(' / '); });
             altRef = list.length > 1 ? { list, i: 0 } : null;
             if (best) { pendingAlert = null; pendingShow = null; swapAlt(list.findIndex(x => x.d === best.d)); } else { drawAlt(); flushAlert(); }
           }, oLat: Number(originLat), oLng: Number(originLng), dLat: Number(destItem.y), dLng: Number(destItem.x), data, path: kakaoPath, duration: Number(data.duration || 0), distance: Number(data.distance || 0), hazards }).catch(() => {}).then(flushAlert); setTimeout(flushAlert, lowRisk(detourScore(hazards)) && !farmBad(kakaoPath) ? 5000 : 15000); }

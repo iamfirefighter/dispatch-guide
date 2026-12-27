@@ -477,9 +477,9 @@ export default {
         else out.check = Math.abs(out.width_m - dw) <= 0.5 ? "same" : out.width_m < dw ? "narrower" : "wider";
         return json({ ok: true, r: out }, 200, cors);
       };
-      // 전국 공유 저장: 같은 자리(약 10m)는 한 번 읽으면 180일 동안 누구든 다시 읽지 않고 씀 (KV REPORTS, 키 sw:위도,경도)
+      // 전국 공유 저장: 같은 자리(약 10m)는 한 번 읽으면 180일 동안 누구든 다시 읽지 않고 씀 (KV REPORTS, 키 sw2:위도,경도)
       const la = Number(b && b.lat), lo = Number(b && b.lng);
-      const ck = (la > 32 && la < 40 && lo > 123 && lo < 133) ? "sw:" + la.toFixed(4) + "," + lo.toFixed(4) : null;
+      const ck = (la > 32 && la < 40 && lo > 123 && lo < 133) ? "sw2:" + la.toFixed(4) + "," + lo.toFixed(4) : null;
       if (ck && env.REPORTS) {
         try { const hit = await env.REPORTS.get(ck, "json"); if (hit) return finish(Object.assign(hit, { cached: true })); } catch (e) {}
       }
@@ -488,10 +488,10 @@ export default {
       if (!img) return json({ ok: false, error: "need_img" }, 200, cors);   // 저장된 결과가 없으면 앱이 사진을 만들어 다시 보냄
       const mpp = Number(b && b.mpp);
       if (img.length > 900000 || !(mpp > 0.05 && mpp < 2)) return json({ ok: false, error: "bad_input" }, 400, cors);
-      const SYS = "당신은 위성사진에서 좁은 도로의 폭을 읽는 보조 도구입니다. 사진 한가운데 빨간 십자(+)가 있는 길의 폭을 읽습니다. 사진은 비스듬히 찍혔을 수 있어 건물 옆면이 보일 수 있습니다. 길 가장자리(포장 끝, 담, 축대, 도랑, 풀)를 기준으로 차가 실제로 지날 수 있는 포장 폭을 미터로 추정하세요. 지붕, 마당, 주차한 차, 나무 그늘, 밭을 길로 착각하지 마세요. 분홍 자 A~E는 길에 직각으로 8m 간격이고, 자마다 1m 눈금이 있습니다(5m마다 긴 눈금). 눈금을 세어 읽으세요. 하늘색 선은 지도의 도로 선이라 실제 길과 몇 m 어긋날 수 있습니다. 가운데가 나무나 그늘에 가려도 앞뒤에서 보이는 길 폭이 같으면 그 폭으로 읽고 note에 \"가림, 앞뒤 폭 기준\"이라고 적으세요. 사진 한 픽셀의 길이는 입력의 mpp(미터)입니다. 읽을 수 없으면 width_m을 null로 하고 억지로 추측하지 마세요. 반드시 JSON 한 개만 출력하세요: {\"width_m\": 숫자 또는 null, \"range\": [최소, 최대] 또는 null, \"surface\": \"포장\"|\"비포장\"|\"불명\", \"confidence\": \"높음\"|\"보통\"|\"낮음\", \"blockers\": \"가린 요소를 20자 이내로\", \"note\": \"판단 근거를 40자 이내로\"}";
+      const SYS = "당신은 위성사진에서 좁은 도로의 폭을 읽는 보조 도구입니다. 사진 한가운데 빨간 십자(+)가 있는 길을 봅니다. 분홍 자 A~E는 길에 직각이고 8m 간격, 자 하나의 전체 길이는 14m, 눈금은 1m마다(5m마다 긴 눈금)입니다. 하늘색 선은 지도의 도로 선이라 실제 길과 몇 m 어긋날 수 있습니다. 자 B, C, D 세 개에서 각각 두 값을 눈금을 세어 0.5m 단위로 읽으세요. 1) edge: 길 바닥(포장이나 다져진 바닥)의 왼쪽 끝에서 오른쪽 끝까지. 담, 축대, 도랑, 풀, 밭, 마당, 지붕, 보도(인도)는 넣지 않습니다. 건물 그림자는 길일 수도 담일 수도 있으니 앞뒤를 보고 정하세요. 넓게 어림하지 말고 확실히 길바닥인 곳만 세세요. 2) pass: edge에서 길가에 세워진 차가 차지한 폭(차 한 대 약 2m)을 뺀, 소방차가 실제로 지나갈 수 있는 폭. 그 자 바로 위에 차가 없어도 앞뒤 5m 안에 길가 주차 차가 있으면 뺍니다. 차가 없으면 edge와 같습니다. parked는 이 길의 길가 주차입니다. 읽을 수 없는 자는 null로 하고 억지로 추측하지 마세요. 반드시 JSON 한 개만 출력하세요: {\"edge\": [B, C, D], \"pass\": [B, C, D], \"parked\": \"없음\"|\"한쪽\"|\"양쪽\", \"surface\": \"포장\"|\"비포장\"|\"불명\"}";
       // 자료 폭(dw)은 AI에게 알려 주지 않는다: 그 숫자를 따라 읽으면 서로 맞춰 보는 의미가 없음. 비교는 아래에서 서버가 함
       const userTxt = "mpp=" + mpp.toFixed(3) + "m/픽셀" + (nm ? ", 도로명=" + nm : "");
-      // 같은 사진을 5번 따로 읽고, 3번 이상 0.5m 안에 모일 때만 숫자를 낸다(아니면 확인 불가)
+      // 같은 사진을 5번 따로 읽고, 3번 이상 1m 안에 모일 때만 숫자를 낸다(아니면 확인 불가)
       const body = JSON.stringify({
         model: env.SAT_MODEL || "claude-sonnet-5-5", max_tokens: 400, system: SYS,
         messages: [{ role: "user", content: [{ type: "image", source: { type: "base64", media_type: "image/jpeg", data: img } }, { type: "text", text: userTxt }] }],
@@ -512,14 +512,20 @@ export default {
       };
       const runs = (await Promise.all([one(), one(), one(), one(), one()])).filter(Boolean);
       if (!runs.length) return json({ ok: false, error: "ai_failed" }, 502, cors);
+      // 한 번 읽은 값: edge는 자 셋의 가운데 값, pass(주차된 차를 뺀 폭)는 자 셋 중 가장 좁은 값
+      const vals = (a) => (Array.isArray(a) ? a : []).filter((v) => typeof v === "number" && v > 0).sort((p, q) => p - q);
+      for (const x of runs) { const e = vals(x.edge), p = vals(x.pass); x.edge_m = e.length ? e[(e.length - 1) >> 1] : null; x.width_m = p.length ? p[0] : x.edge_m; }
+      const agree = (key) => {   // 1m 안에 가장 많이 모인 값들의 가운데(아래쪽) 값
+        const nums = vals(runs.map((x) => x[key])); let best = [];
+        for (const v of nums) { const g = nums.filter((w) => w >= v && w <= v + 1); if (g.length > best.length) best = g; }
+        return best.length >= 3 ? { v: best[(best.length - 1) >> 1], g: best } : null;
+      };
+      const pw = agree("width_m"), ew = agree("edge_m");
+      const cars = runs.filter((x) => x.parked === "한쪽" || x.parked === "양쪽").length;
       const unpaved = runs.filter((x) => x.surface === "비포장").length;
-      const nums = runs.filter((x) => x.surface !== "비포장" && typeof x.width_m === "number" && x.width_m > 0).map((x) => x.width_m).sort((p, q) => p - q);
-      let best = [];
-      for (const v of nums) { const g = nums.filter((w) => w >= v && w <= v + 0.5); if (g.length > best.length) best = g; }
-      let out;
-      if (unpaved >= 3) out = { width_m: null, surface: "비포장", agree: true, n: runs.length, note: runs.length + "번 중 " + unpaved + "번 비포장" };
-      else if (best.length >= 3) out = { width_m: best[Math.floor((best.length - 1) / 2)], range: [best[0], best[best.length - 1]], surface: "포장", agree: true, n: runs.length, note: runs.length + "번 중 " + best.length + "번 일치" };
-      else out = { width_m: null, surface: "불명", agree: false, n: runs.length, note: "읽을 때마다 달라 확인 불가" };
+      const out = { width_m: pw ? pw.v : null, edge_m: ew ? ew.v : null, parked: cars * 2 > runs.length, surface: unpaved * 2 > runs.length ? "비포장" : pw ? "포장" : "불명", agree: !!pw, n: runs.length,
+        note: pw ? runs.length + "번 중 " + pw.g.length + "번 일치" : "읽을 때마다 달라 확인 불가" };
+      if (pw) out.range = [pw.g[0], pw.g[pw.g.length - 1]];
       // 병목 의심(미확정): 3.5m 이하로 읽은 값이 한 번이라도 있고, 합의값이 없거나 그 값보다 0.5m 넘게 좁게 읽었을 때만 표시
       if (out.surface !== "비포장") {
         const all = runs.filter((x) => typeof x.width_m === "number" && x.width_m > 0).map((x) => x.width_m);
