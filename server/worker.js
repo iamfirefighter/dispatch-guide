@@ -491,7 +491,7 @@ export default {
       const SYS = "당신은 위성사진에서 좁은 도로의 폭을 읽는 보조 도구입니다. 사진 한가운데 빨간 십자(+)가 있는 길을 봅니다. 분홍 자 A~E는 길에 직각이고 8m 간격, 자 하나의 전체 길이는 14m, 눈금은 1m마다(5m마다 긴 눈금)입니다. 하늘색 선은 지도의 도로 선이라 실제 길과 몇 m 어긋날 수 있습니다. 자 B, C, D 세 개에서 각각 두 값을 눈금을 세어 0.5m 단위로 읽으세요. 1) edge: 길 바닥(포장이나 다져진 바닥)의 왼쪽 끝에서 오른쪽 끝까지. 담, 축대, 도랑, 풀, 밭, 마당, 지붕, 보도(인도)는 넣지 않습니다. 건물 그림자는 길일 수도 담일 수도 있으니 앞뒤를 보고 정하세요. 넓게 어림하지 말고 확실히 길바닥인 곳만 세세요. 2) pass: edge에서 길가에 세워진 차가 차지한 폭(차 한 대 약 2m)을 뺀, 소방차가 실제로 지나갈 수 있는 폭. 그 자 바로 위에 차가 없어도 앞뒤 5m 안에 길가 주차 차가 있으면 뺍니다. 차가 없으면 edge와 같습니다. parked는 이 길의 길가 주차입니다. 읽을 수 없는 자는 null로 하고 억지로 추측하지 마세요. 반드시 JSON 한 개만 출력하세요: {\"edge\": [B, C, D], \"pass\": [B, C, D], \"parked\": \"없음\"|\"한쪽\"|\"양쪽\", \"surface\": \"포장\"|\"비포장\"|\"불명\"}";
       // 자료 폭(dw)은 AI에게 알려 주지 않는다: 그 숫자를 따라 읽으면 서로 맞춰 보는 의미가 없음. 비교는 아래에서 서버가 함
       const userTxt = "mpp=" + mpp.toFixed(3) + "m/픽셀" + (nm ? ", 도로명=" + nm : "");
-      // 같은 사진을 5번 따로 읽고, 3번 이상 1m 안에 모일 때만 숫자를 낸다(아니면 확인 불가)
+      // 먼저 3번 따로 읽어 '좁다'로 폭·주차·노면이 모두 맞으면 끝내고, 넓다고 나오거나 엇갈리면 2번 더 읽어 3번 이상 1m 안에 모일 때만 숫자를 낸다(아니면 확인 불가)
       const body = JSON.stringify({
         model: env.SAT_MODEL || "claude-sonnet-5-5", max_tokens: 400, system: SYS,
         messages: [{ role: "user", content: [{ type: "image", source: { type: "base64", media_type: "image/jpeg", data: img } }, { type: "text", text: userTxt }] }],
@@ -510,16 +510,22 @@ export default {
           return mm ? JSON.parse(mm[0]) : null;
         } catch (e) { return null; }
       };
-      const runs = (await Promise.all([one(), one(), one(), one(), one()])).filter(Boolean);
+      let runs = (await Promise.all([one(), one(), one()])).filter(Boolean);
       if (!runs.length) return json({ ok: false, error: "ai_failed" }, 502, cors);
       // 한 번 읽은 값: edge는 자 셋의 가운데 값, pass(주차된 차를 뺀 폭)는 자 셋 중 가장 좁은 값
       const vals = (a) => (Array.isArray(a) ? a : []).filter((v) => typeof v === "number" && v > 0).sort((p, q) => p - q);
-      for (const x of runs) { const e = vals(x.edge), p = vals(x.pass); x.edge_m = e.length ? e[(e.length - 1) >> 1] : null; x.width_m = p.length ? p[0] : x.edge_m; }
+      const fill = (x) => { const e = vals(x.edge), p = vals(x.pass); x.edge_m = e.length ? e[(e.length - 1) >> 1] : null; x.width_m = p.length ? p[0] : x.edge_m; };
+      runs.forEach(fill);
       const agree = (key) => {   // 1m 안에 가장 많이 모인 값들의 가운데(아래쪽) 값
         const nums = vals(runs.map((x) => x[key])); let best = [];
         for (const v of nums) { const g = nums.filter((w) => w >= v && w <= v + 1); if (g.length > best.length) best = g; }
         return best.length >= 3 ? { v: best[(best.length - 1) >> 1], g: best } : null;
       };
+      const same = (g) => runs.every((x) => g(x) === g(runs[0])), isPark = (x) => x.parked === "한쪽" || x.parked === "양쪽";
+      const w3 = agree("width_m");
+      if (runs.length < 3 || !w3 || w3.v >= 4 || (dw > 0 && w3.v > dw + 1) || !same(isPark) || !same((x) => x.surface === "비포장")) {
+        const more = (await Promise.all([one(), one()])).filter(Boolean); more.forEach(fill); runs = runs.concat(more);
+      }
       const pw = agree("width_m"), ew = agree("edge_m");
       const cars = runs.filter((x) => x.parked === "한쪽" || x.parked === "양쪽").length;
       const unpaved = runs.filter((x) => x.surface === "비포장").length;

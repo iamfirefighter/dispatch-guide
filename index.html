@@ -250,6 +250,11 @@
       background: rgba(15,23,42,.92); color: #fff; font: 700 11px/1.2 sans-serif;
       white-space: nowrap; text-align: center;
     }
+    .turn-marker .stopTag {
+      margin-bottom: 3px; padding: 5px 10px; border-radius: 7px; border: 2px solid #fff;
+      background: #dc2626; color: #fff; font: 700 15px/1.25 sans-serif; white-space: nowrap; text-align: center;
+    }
+    .turn-marker .stopTag small { display: block; margin-top: 2px; font: 600 12px/1.3 sans-serif; }
     /* 많이 확대하면 마커 아래 글씨를 숨김 (삼각형만 남기고, 누르면 말풍선으로 내용 표시) */
     #map.badge-off .turn-marker .badge { display: none; }
     /* ===== 말풍선 우측 X 닫기 버튼 2배 확대 ===== */
@@ -3613,7 +3618,23 @@
     }
 
     // 고속도로 출동 경로는 접근 경로가 톨게이트(마당) 좌표에서 끝나서, 톨게이트 부근 막다른 길 / 급코너 판정은 의미가 없으므로 뺌 (TG 400m 안)
-    function hwHazFilter(hz, dest) {
+    // AI가 차 폭보다 좁다고 읽은 골목이 목적지 앞 300m 안에 있으면: 첫 자리를 "골목길 진입 전 전방 확인"으로 표시하고 맨 앞 경고로 올림 (길은 막지 않음)
+    const AI_STOP_MAX_M = 300, AI_STOP_MIN_M = 20;
+    function aiStopMark(hz, dest, path) {
+      try {
+        if (!dest || dest.hwLeg || !path || path.length < 2) return hz;
+        const end = path[path.length - 1], gap = dist(end.lat, end.lng, Number(dest.y), Number(dest.x)), pts = interpolateRoutePoints(path, 10);
+        const left = h => pts[pts.length - 1].cumDist - h.distFromStart + gap;
+        const h = hz.filter(z => z.kind === 'road' && z.cls === 'danger' && !z.gray && z.ai && z.ai.k === 'narrow' && left(z) <= AI_STOP_MAX_M).sort((a, b) => a.distFromStart - b.distFromStart)[0];
+        if (!h || left(h) < AI_STOP_MIN_M) return hz;
+        h.stopM = Math.round(left(h) / 10) * 10;
+        const at = pts.find(p => p.cumDist >= h.distFromStart); if (at) { h.lat = at.lat; h.lng = at.lng; if (h.lead) h.lead = '여기부터'; h.badge = `여기부터 / ${h.bt.toFixed(1)}m`; }   // 미리 알리려고 앞당겨 둔 자리가 아니라 골목이 시작되는 자리에 팻말을 둠
+        h.title = `골목길 진입 전 전방 확인 / ${h.rn} 약 ${h.bt.toFixed(1)}m (AI 판독)`;
+        return [h].concat(hz.filter(z => z !== h));
+      } catch (e) { return hz; }
+    }
+    function hwHazFilter(hz, dest, path) {
+      hz = aiStopMark(hz, dest, path);
       if (!dest || !dest.hwLeg) return hz;
       return hz.filter(h => !(h.kind === 'spot' && dist(h.lat, h.lng, Number(dest.y), Number(dest.x)) <= 400));
     }
@@ -4622,7 +4643,7 @@
     function satAiRedraw(path) {
       if (!activeRouteData || activeRouteData.path !== path) return false;
       const hazards = activeRouteHazards, hz2 = analyzeRouteBottlenecks(path), old = hazards.map(h => h.title).filter(Boolean);
-      hazards.splice(0, hazards.length, ...hwHazFilter(hz2, activeRouteDest || {}));
+      hazards.splice(0, hazards.length, ...hwHazFilter(hz2, activeRouteDest || {}, path));
       renderRouteOnMap(path, hazards, false);
       satAiRefreshUi(hazards, old);
       return true;
@@ -4767,6 +4788,12 @@
       topHazards.forEach(hz => {
         const color = hz.gray ? '#64748b' : (({ danger: '#dc2626', warn: '#ca8a04', caution: '#16a34a' })[hz.cls] || '#2563eb');   // 회색: AI 사진과 크게 달라 확인 필요
         const el = makeHazardEl(hz.badge + (hz.aiBadge || ''), color);
+        if (hz.stopM) {   // 골목길 진입 전 전방 확인: 팻말을 달고, 목적지까지 남은 길은 빨간 점선으로 덮음
+          el.classList.add('stop');
+          el.insertAdjacentHTML('afterbegin', `<div class="stopTag">골목길 진입 전 전방 확인<small>AI 판독 약 ${hz.bt.toFixed(1)}m / 목적지까지 약 ${hz.stopM}m</small></div>`);
+          const tail = interpolateRoutePoints(path, 5).filter(p => p.cumDist >= hz.distFromStart).map(p => new kakao.maps.LatLng(p.lat, p.lng));
+          if (tail.length > 1) [['#ffffff', 9, 'solid'], ['#dc2626', 6, 'shortdash']].forEach(([c, w, st], i) => { const ov = new kakao.maps.Polyline({ path: tail, strokeWeight: w, strokeColor: c, strokeOpacity: 1, strokeStyle: st, zIndex: 9 + i }); ov.setMap(map); routeMarkers.push({ ov }); });
+        }
         el.addEventListener('click', ev => {
           ev.stopPropagation();
           if (rvPickerActive && typeof window.moveRvPickerTo === 'function') {
@@ -4790,7 +4817,7 @@
           position: new kakao.maps.LatLng(hz.lat, hz.lng),
           xAnchor: 0.5,
           yAnchor: 0.93,
-          zIndex: 14,
+          zIndex: hz.stopM ? 15 : 14,
           content: el
         });
         ov.setMap(map);
@@ -4801,7 +4828,7 @@
 
     function refreshActiveRouteAnalysis() {
       if (!activeRouteDest || !activeRouteData) return;
-      const hazards = hwHazFilter(analyzeRouteBottlenecks(activeRouteData.path), activeRouteDest);
+      const hazards = hwHazFilter(analyzeRouteBottlenecks(activeRouteData.path), activeRouteDest, activeRouteData.path);
       renderRouteOnMap(activeRouteData.path, hazards, false);
 
       const top = hazards[0];
@@ -6450,7 +6477,7 @@
           activeRouteData = data;
           window._lastRoutePath = kakaoPath;   // 시험용: 지금 화면에 안내 중인 경로 좌표 (위성 시험 페이지에서 복사해 씀)
 
-          const hazards = hwHazFilter(analyzeRouteBottlenecks(kakaoPath), destItem);
+          const hazards = hwHazFilter(analyzeRouteBottlenecks(kakaoPath), destItem, kakaoPath);
           window._cornerMain = (window._cornerDbg || []).slice();   // 시험용: 지금 본선 경로의 꺾임 판정 기록
           const hold = first && !isReroute && !destItem.hwLeg && !detourDone;   // 경로 비교가 끝난 뒤에 한 경로만 보여 줌 (안내 길이 도중에 바뀌어 보이지 않게)
           const drawNow = () => renderRouteOnMap(data.path, hazards, !isReroute);
