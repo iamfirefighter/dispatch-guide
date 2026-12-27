@@ -4674,7 +4674,7 @@
       const kOf = q => satAiKey(q.lat, q.lng, q);
       const jobs = satAiSpots(path).concat(satAiFarmSpots(path))
         .filter(q => !st.asked.has(kOf(q))).sort((a, b) => a.d - b.d);
-      if (!jobs.length) { setTimeout(() => { try { if (satAiRun !== path) satAiTrimEnd(path); } catch (e) {} }, 0); return; }   // 이미 다 읽은 길
+      if (!jobs.length) return;   // 이미 다 읽은 길
       satAiRun = path; let got = 0;
       const worker = async () => {
         while (jobs.length) {
@@ -4688,7 +4688,7 @@
         if (satAiRun !== path) return;
         if (!got || !satAiRedraw(path)) return;
         const best = await satAiCands(path, st);
-        if (satAiRun === path && !satAiRechoose(path, st, best)) satAiTrimEnd(path);
+        if (satAiRun === path) satAiRechoose(path, st, best);
       }).catch(() => {}).finally(() => { if (satAiRun === path) satAiRun = null; });
     }
     // 길을 바꾸기 전에 후보 길(최대 3개)의 좁은 구간도 먼저 읽음. 지금 길의 위험이 낮고 점수도 그대로면 안 읽음 (AI를 아낌)
@@ -4712,35 +4712,6 @@
       const good = L.filter(c => c.b < now * 0.9 && !(farmBad(c.d.path) && !farmBad(path))).sort((x, y) => x.b - y.b)[0];
       if (good) de._aiPrev = (de._aiPrev || []).filter(d => d !== good.d).concat([good.d]);   // 폭을 다 읽은 가장 나은 후보는 다음 비교에서 놓치지 않음
       return !lowRisk(now) && L.some(c => c.b <= now * 0.7 && c.a - c.b >= SAT_AI_REDO);
-    }
-    // 목적지 바로 옆(50m 안)까지 넓은 길로 갈 수 있는데, AI가 좁다고 확인한 골목으로 돌아 들어가면 넓은 길에서 안내를 끝냄
-    //  골목이 그냥 마지막 진입로인 곳(돌아가지 않음)과 AI가 못 읽은 곳은 그대로 둠
-    const SAT_END_M = 50, SAT_END_TAIL_M = 60;
-    function satAiTrimEnd(path) {
-      const de = activeRouteDest, da = activeRouteData;
-      if (!de || de.hwLeg || !da || da.path !== path || da.aiEnd) return false;
-      const pts = interpolateRoutePoints(path, 10), tot = pts.length ? pts[pts.length - 1].cumDist : 0, now = satAiPosD(path);
-      let q = null, qd = SAT_END_M;
-      for (const p of pts) {
-        const tail = tot - p.cumDist, d = dist(p.lat, p.lng, Number(de.y), Number(de.x));
-        if (d > qd || p.cumDist < now + 50 || tail < SAT_END_TAIL_M || tail < d * 2) continue;
-        const kx = 111320 * Math.cos(toRad(p.lat)), on = g => segDist(g, p.lat, p.lng, kx, 110540) <= ROUTE_ON_PATH_M && Math.min(angDiff(p.dir, bearing(g.y1, g.x1, g.y2, g.x2)), angDiff(p.dir, bearing(g.y2, g.x2, g.y1, g.x1))) <= ROUTE_ALIGN_DEG;
-        const wide = nearbySegs(p.lat, p.lng, ROUTE_ON_PATH_M + 4).some(g => !isNaN(g.bt) && on(g) && (g.bt > 4 || ((satAiAt(p.lat, p.lng, g) || {}).w ?? 0) > 4)) || nearbyWideSegs(p.lat, p.lng, ROUTE_ON_PATH_M + 4).some(on);
-        if (wide) { q = p; qd = d; }
-      }
-      if (!q) return false;
-      const nar = pts.filter(p => p.cumDist >= q.cumDist && nearbySegs(p.lat, p.lng, ROUTE_ON_PATH_M + 4).some(g => { if (isNaN(g.bt) || g.bt > 4 || segDist(g, p.lat, p.lng, 111320 * Math.cos(toRad(p.lat)), 110540) > ROUTE_ON_PATH_M) return false; const r = satAiAt(p.lat, p.lng, g); return r && r.w != null && r.w <= 4; })).length * 10;
-      if (nar < (tot - q.cumDist) / 2) return false;   // 남은 길의 절반 이상이 좁은 골목일 때만 (큰길로 돌아 짧은 골목으로 들어가는 곳은 그대로)
-      const cut = []; let c = 0;
-      for (let i = 0; i < path.length; i++) { if (i) c += dist(path[i - 1].lat, path[i - 1].lng, path[i].lat, path[i].lng); if (c >= q.cumDist) break; cut.push(path[i]); }
-      cut.push({ lat: q.lat, lng: q.lng });
-      const f = q.cumDist / tot;
-      da.aiEnd = Math.round(qd); da.path = cut; da.distance = Math.round(Number(da.distance || 0) * f); da.duration = Math.round(Number(da.duration || 0) * f);
-      window._lastRoutePath = cut;
-      satAiRedraw(cut);
-      const top = activeRouteHazards[0], sub = `넓은 길에서 안내 끝, 목적지까지 약 ${da.aiEnd}m / ${de.name} / ${(da.distance / 1000).toFixed(1)}km / 약 ${Math.max(1, Math.round(da.duration / 60))}분 / 주의 구간 ${activeRouteHazards.length}곳`;
-      if (top && (top.cls === 'danger' || top.cls === 'warn')) setBanner(top.cls, top.title, sub, true); else setBanner('caution', `출동경로 / ${de.name}`, sub, true);
-      return true;
     }
     function satAiRechoose(path, st, cand) {
       const de = activeRouteDest; if (!de || de.hwLeg || (de._aiRedo || 0) >= 2) return false;
@@ -4978,11 +4949,15 @@
       return near.includes(list[0]) && T(list[0]) - T(near[0]) < 60 ? list[0] : near[0];
     }
     // 고른 길보다 300m 이상 짧고 더 빠른 길이 있으면, 위험이 2점 차이 안일 때 그 길로 안내. 고른 길에 없던 '위험'(차폭보다 좁은 곳 / 급코너)이 생기는 길은 제외
-    const NEAR_SC = 2, NEAR_M = 300;
+    const NEAR_SC = 2, NEAR_M = 300, CLOSE_SC = 1, CLOSE_M = 100;   // 위험이 1점 안으로 거의 같으면 100m만 짧아도 짧은 길 (급코너는 이미 점수에 들어 있어, 차폭보다 좁은 길이 새로 생길 때만 제외)
     function nearShort(cur, list) {
       const bad = c => c.hz.filter(h => h.cls === 'danger' && !h.farm && !h.gray), b0 = bad(cur);
-      return list.filter(c => c !== cur && c.sc <= cur.sc + NEAR_SC && Number(c.d.distance) > 0 && Number(c.d.distance) <= Number(cur.d.distance) - NEAR_M && Number(c.d.duration) < Number(cur.d.duration)
-        && bad(c).every(h => b0.some(x => dist(h.lat, h.lng, x.lat, x.lng) < 40))).sort((a, b) => Number(a.d.distance) - Number(b.d.distance));
+      const isNew = h => !b0.some(x => dist(h.lat, h.lng, x.lat, x.lng) < 40);
+      return list.filter(c => {
+        const less = Number(cur.d.distance) - Number(c.d.distance);
+        if (c === cur || !(Number(c.d.distance) > 0) || !(Number(c.d.duration) < Number(cur.d.duration))) return false;
+        return (less >= NEAR_M && c.sc <= cur.sc + NEAR_SC && !bad(c).some(isNew)) || (less >= CLOSE_M && c.sc <= cur.sc + CLOSE_SC && !bad(c).some(h => h.kind === 'road' && isNew(h)));
+      }).sort((a, b) => Number(a.d.distance) - Number(b.d.distance));
     }
     function detourGrade(sc) { return sc >= 8 ? '높음' : sc >= 3 ? '보통' : '낮음'; }
     // 지도 위 경로 칩용 4단계 등급 (매우 높음 20점 이상)
@@ -5349,8 +5324,8 @@
           const eT = dT.path[dT.path.length - 1];
           const oeT = o.path && o.path.length ? o.path[o.path.length - 1] : null;
           const diffM = diffFrom(o.path);
-          if (diffM < 300) {   // 다른 구간이 짧아도(도착 직전만 다름) 전체가 200m 이상 짧거나 위험 점수가 3점 이상 낮으면 후보로 남김
-            let keep = diffM >= 50 && Number(o.distance || 0) - Number(dT.distance || 0) >= 200;
+          if (diffM < 300) {   // 다른 구간이 짧아도(도착 직전만 다름) 전체가 100m 이상 짧거나 위험 점수가 3점 이상 낮으면 후보로 남김
+            let keep = diffM >= 50 && Number(o.distance || 0) - Number(dT.distance || 0) >= CLOSE_M;
             if (!keep && diffM >= 50) { await ensureTilesForPath(dT.path); keep = s0Full - detourScore(analyzeRouteBottlenecks(dT.path)) >= 3; }
             if (!keep) { nope(tw, '카카오와 비슷', Math.round(diffM)); continue; }
           }
@@ -6510,7 +6485,7 @@
 
           try { loadSun(); } catch (e) {}
           const endM = destItem.hwLeg ? 0 : Math.round(endGapM(data));
-          const endTxt = (data.aiEnd ? `넓은 길에서 안내 끝, 목적지까지 약 ${data.aiEnd}m / ` : endM > 100 ? `목적지에서 ${endM}m 떨어진 곳에서 안내 끝, 현장 확인 / ` : '') + (data.endFix === 'TMAP' ? '티맵 경로로 안내 / ' : data.endFix === 'JOIN' ? '끝부분은 티맵 경로 / ' : '');
+          const endTxt = (endM > 100 ? `목적지에서 ${endM}m 떨어진 곳에서 안내 끝, 현장 확인 / ` : '') + (data.endFix === 'TMAP' ? '티맵 경로로 안내 / ' : data.endFix === 'JOIN' ? '끝부분은 티맵 경로 / ' : '');
           const shown = data, farmTxt = () => {   // 비교가 끝난 뒤에 정해지므로 보여 줄 때 만듦
             if (destItem.hwLeg) return '';
             if (shown.farmPick) return `${shown.farmPickTxt || `폭 모르는 농로 ${shown.farmPick}m`}를 피한 길로 안내 / `;
