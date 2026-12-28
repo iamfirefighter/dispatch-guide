@@ -4242,7 +4242,7 @@
             if (!sgIn && !sgOut) { (window._cornerDbg = window._cornerDbg || []).push({ at: Math.round(b.cumDist), turn: Math.round(peakTurn), skip: '도로 못 찾음' }); continue; }
             const inB = sgIn ? sgIn.bt : ASSUMED_WIDE_M, outB = sgOut ? sgOut.bt : ASSUMED_WIDE_M;
             const dAt = Math.round(b.cumDist);
-            if (hazards.some(h => h.kind === 'spot' && Math.abs(h.distFromStart - dAt) <= 30)) continue;
+            if (hazards.some(h => h.kind === 'spot' && Math.abs(h.distFromStart - dAt) <= (h.cor ? 15 : 30))) continue;   // 경로 꺾임끼리는 15m 안일 때만 같은 곳 (30m쯤 떨어진 두 급코너가 경로마다 1곳 / 2곳으로 달라지지 않게)
 
             const turn = Math.round(peakTurn);
             const ev = evalCorner(v, { kind: 'corner', turnDeg: turn, exits: [{ turn, bt: outB }] }, Math.min(inB, 8));   // 들어오는 길 폭은 8m까지만 인정
@@ -4260,6 +4260,7 @@
               const rnName = (sgOut && sgOut.rn) || (sgIn && sgIn.rn) || '도로명 없음';
               hazards.push({
                 kind: 'spot',
+                cor: true,
                 cls: ev.cls,
                 lat: b.lat,
                 lng: b.lng,
