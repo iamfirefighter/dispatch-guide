@@ -376,15 +376,15 @@ export default {
             getType: "json",
           }).toString();
           let r, tx;
-          for (let k = 0; k < 3; k++) {
+          // 보통 1초 안에 답하지만 가끔 멈춤. 4초에 끊고 다시 묻되, 멈춘 요청의 저장 자리를 같이 기다리지 않게 다시 물을 때는 저장을 쓰지 않음
+          for (let k = 0; k < 4; k++) {
+            const ac = new AbortController();
+            const tm = setTimeout(() => ac.abort(), 4000);
             try {
-              const ac = new AbortController();
-              const tm = setTimeout(() => ac.abort(), 9000);
-              r = await fetch(u.toString(), { cf: { cacheTtl: 300, cacheEverything: true }, signal: ac.signal });
+              r = await fetch(u.toString(), k ? { signal: ac.signal } : { cf: { cacheTtl: 300, cacheEverything: true }, signal: ac.signal });
               tx = await r.text();
-              clearTimeout(tm);
               if (tx.charAt(0) === "{") break;   // 거절 답도 JSON이라 다시 묻지 않음(호출 횟수 아낌)
-            } catch (e) { if (k === 2) throw e; }
+            } catch (e) { if (k === 3) throw e; } finally { clearTimeout(tm); }
           }
           dbg[type] = { s: r.status, h: tx.slice(0, 160).replace(/apiKey=[^&\s"]*/g, "apiKey=***") };
           const d = JSON.parse(tx);
