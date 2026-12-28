@@ -366,6 +366,7 @@ export default {
         return 2 * R * Math.asin(Math.sqrt(x));
       };
       const dbg = {};
+      let refused = "";   // 열쇠 거절, 호출 한도 초과처럼 국가교통정보센터가 거절한 까닭
       const getC = async (type) => {
         try {
           const u = new URL("https://openapi.its.go.kr:9443/cctvInfo");
@@ -382,16 +383,23 @@ export default {
               r = await fetch(u.toString(), { cf: { cacheTtl: 300, cacheEverything: true }, signal: ac.signal });
               tx = await r.text();
               clearTimeout(tm);
-              if (r.ok && tx.charAt(0) === "{") break;
+              if (tx.charAt(0) === "{") break;   // 거절 답도 JSON이라 다시 묻지 않음(호출 횟수 아낌)
             } catch (e) { if (k === 2) throw e; }
           }
           dbg[type] = { s: r.status, h: tx.slice(0, 160).replace(/apiKey=[^&\s"]*/g, "apiKey=***") };
           const d = JSON.parse(tx);
-          const a = d && d.response && d.response.data;
+          if (!d || !d.response) {
+            const h = (d && d.header) || {};
+            refused = ((h.resultCode || r.status) + " " + (h.resultMsg || "")).trim().slice(0, 160);
+            return null;
+          }
+          const a = d.response.data;
           return Array.isArray(a) ? a : (a ? [a] : []);
         } catch (e) { dbg[type] = Object.assign(dbg[type] || {}, { e: String(e && e.message || e).slice(0, 120) }); return null; }
       };
       const [ex, its] = await Promise.all([getC("ex"), getC("its")]);
+      // 거절은 다시 물어도 같으므로 앱이 되풀이하지 않게 4xx로 알림
+      if (refused && !(ex && ex.length) && !(its && its.length)) return json({ ok: false, error: "its_refused", msg: refused }, 424, cors);
       if (ex === null && its === null) return json({ ok: false, error: "upstream" }, 502, cors);
       const seen = new Set(); const out = [];
       [...(ex || []), ...(its || [])].forEach((c) => {

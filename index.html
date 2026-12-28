@@ -879,9 +879,21 @@
       this.el = null;
       uwZoomSync();
     };
+    // 정보창이 열려 있는 동안 겹치는 오른쪽 버튼만 숨김 ("닫기"가 가려지지 않게). 지도가 움직이거나 창을 닫으면 다시 나옴
+    let uwTimer = null;
     function uwZoomSync() {
       const z = document.getElementById('zoomCtl');
       if (z) z.style.display = document.querySelector('.uw-frame .dest-box') ? 'none' : '';
+      const fr = infoWin && infoWin.el && infoWin.el.isConnected ? infoWin.el.querySelector('.uw-frame') || infoWin.el : null;
+      const f = fr && fr.getBoundingClientRect();
+      ['soundBtn', 'northBtn', 'guideBtn', 'zoomCtl'].forEach(id => {
+        const el = document.getElementById(id); if (!el) return;
+        const r = el.getBoundingClientRect();
+        const hit = f && f.width && r.left < f.right + 4 && r.right > f.left - 4 && r.top < f.bottom + 4 && r.bottom > f.top - 4;
+        el.style.visibility = hit ? 'hidden' : '';
+      });
+      if (infoWin && infoWin.el) { if (!uwTimer) uwTimer = setInterval(uwZoomSync, 200); }
+      else if (uwTimer) { clearInterval(uwTimer); uwTimer = null; }
     }
     let stopAnchor = null;      // 멈춤 판정 기준점 {lat, lng, t}
     const trail = [];           // 최근 위치 (진행 방향 계산용)
