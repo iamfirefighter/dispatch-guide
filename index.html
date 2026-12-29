@@ -5980,6 +5980,35 @@
       const k = Math.max(0, f.d - Math.min(4, f.bt / 4)) / f.d;   // 소방서 쪽 차로에 붙게 조금 안쪽
       return { lat: y + f.py * k / ky, lng: x + f.px * k / kx, rn, both: n.bt > 4 };
     }
+    // 소방서에서 나오자마자 멀리 돌아 지나온 자리로 되돌아오는 길을 찾음: 되돌아온 자리에서 조금 더 간 점을 돌려줌
+    // 폭 15m 넘는 큰길은 분리대나 좌회전 금지로 정말 못 꺾는 곳이 많아 그대로 둠
+    const LOOP_IN_M = 200, LOOP_MIN_M = 300, LOOP_MAX_M = 2500, LOOP_GAP_M = 6, LOOP_W_M = 15, LOOP_SAVE_M = 200;
+    async function startLoop(path, lat, lng) {
+      const L = await loadStations();
+      if (!L.some(c => Math.abs(c[1] - lat) < 0.002 && Math.abs(c[0] - lng) < 0.002 && dist(lat, lng, c[1], c[0]) < FRONT_MAX_M)) return null;
+      const Q = [{ c: 0, lat: path[0].lat, lng: path[0].lng }]; let c = 0;
+      for (let i = 1; i < path.length && c < LOOP_MAX_M; i++) {
+        const a = path[i - 1], b = path[i], l = dist(a.lat, a.lng, b.lat, b.lng), n = Math.max(1, Math.ceil(l / 4));
+        for (let k = 1; k <= n; k++) Q.push({ c: c + l * k / n, lat: a.lat + (b.lat - a.lat) * k / n, lng: a.lng + (b.lng - a.lng) * k / n });
+        c += l;
+      }
+      let best = null;
+      for (let i = 0; i < Q.length && Q[i].c <= LOOP_IN_M; i++) for (let j = Q.length - 1; j > i; j--) {
+        const len = Q[j].c - Q[i].c; if (len < LOOP_MIN_M || (best && len <= best.len)) break;
+        if (dist(Q[i].lat, Q[i].lng, Q[j].lat, Q[j].lng) < LOOP_GAP_M) { best = { len, at: Q[i].c, j }; break; }
+      }
+      if (!best) return null;
+      const e = Q.slice(best.j).find(q => q.c >= Q[best.j].c + 12) || Q[best.j];
+      await ensureTilesForPath([e, Q[best.j]]);
+      const ky = 110540, kx = 111320 * Math.cos(toRad(e.lat)); let w = 0;
+      for (const p of [e, Q[best.j]]) for (const g of nearbySegs(p.lat, p.lng, 20).concat(nearbyWideSegs(p.lat, p.lng, 20))) {
+        if (isNaN(g.bt)) continue;
+        const ax = (g.x1 - p.lng) * kx, ay = (g.y1 - p.lat) * ky, dx = (g.x2 - g.x1) * kx, dy = (g.y2 - g.y1) * ky, t = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy || 1)));
+        if (Math.hypot(ax + t * dx, ay + t * dy) <= Math.max(10, g.bt / 2)) w = Math.max(w, g.bt);
+      }
+      window._loopDbg = { len: Math.round(best.len), at: Math.round(best.at), w };
+      return w && w <= LOOP_W_M ? { lat: e.lat, lng: e.lng } : null;
+    }
     async function runRouteGuidance(destItem, isReroute) {
       if (!destItem || !isFinite(destItem.x) || !isFinite(destItem.y)) return;
       if (isReroute && destItem.optIdx === -1) return;
@@ -6146,6 +6175,21 @@
               if (use) { data = dF; originLat = Number(st.lat.toFixed(6)); originLng = Number(st.lng.toFixed(6)); destItem.front = { lat: originLat, lng: originLng }; } else params.set('origin', o0);
             }
           } catch (e) { console.warn('출발 자리 확인 오류', e); }
+          // 나오자마자 멀리 돌아 제자리로 오는 길이면, 되돌아온 자리에서 바로 나가는 길을 받아 200m 이상 짧을 때 씀
+          try {
+            const st = await startLoop(data.path, Number(originLat), Number(originLng));
+            if (st) {
+              const o0 = params.get('origin'); params.set('origin', `${st.lng.toFixed(6)},${st.lat.toFixed(6)}`);
+              const dL = await fetchRoute(false).catch(() => null); let use = false;
+              if (dL && dist(dL.path[0].lat, dL.path[0].lng, st.lat, st.lng) <= 30) {
+                await ensureTilesForPath(data.path); await ensureTilesForPath(dL.path);
+                const dm = Number(dL.distance || 0) + dist(Number(originLat), Number(originLng), st.lat, st.lng) - Number(data.distance || 0);
+                use = dm <= -LOOP_SAVE_M && detourScore(analyzeRouteBottlenecks(dL.path)) <= detourScore(analyzeRouteBottlenecks(data.path)) + 0.5;
+                Object.assign(window._loopDbg, { dm: Math.round(dm), use });
+              }
+              if (use) { data = dL; originLat = Number(st.lat.toFixed(6)); originLng = Number(st.lng.toFixed(6)); destItem.front = { lat: originLat, lng: originLng }; } else params.set('origin', o0);
+            }
+          } catch (e) { console.warn('되돌아오는 길 확인 오류', e); }
         }
 
         // 추천 경로 말고 시간우선 / 거리순 경로도 받아서, 좁은 곳 점수가 확실히 낮으면(10% 넘게) 가장 낮은 경로로 안내 (추천 경로는 마을 안 좁은 길로 돌 때가 있음)
