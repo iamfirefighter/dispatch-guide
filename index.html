@@ -5945,7 +5945,7 @@
     }
     // 소방서에서 출발할 때: 도로명주소의 도로(정문이 난 길) 위로 출발점을 옮김. 뒤쪽 좁은 길에서 출발하는 것으로 잡히는 일을 막음
     const FRONT_NEAR_M = 80, FRONT_MAX_M = 200, FRONT_SNAP_M = 10;
-    let stationFront = null;   // [[경도, 위도, 도로 이름], ...]
+    let stationFront = null;   // [[경도, 위도, 도로 이름, 나가는 자리 경도, 위도(직접 확인한 센터만)], ...]
     async function loadStations() {
       if (stationFront) return stationFront;
       try { const r = await fetch('data/stations.json'); stationFront = r.ok ? await r.json() : null; } catch (e) { stationFront = null; }
@@ -5955,6 +5955,10 @@
       const L = await loadStations(); let s = null, sd = FRONT_NEAR_M;
       for (const c of L) { if (Math.abs(c[1] - lat) > 0.002 || Math.abs(c[0] - lng) > 0.002) continue; const d = dist(lat, lng, c[1], c[0]); if (d < sd) { sd = d; s = c; } }
       if (!s) return null;
+      if (s[3]) {   // 나가는 자리를 직접 확인해 둔 센터: 받은 길이 그 자리에서 시작하지 않으면 거기서 다시 받음
+        window._frontDbg = { rn: s[2], fixed: true, gap: Math.round(dist(start.lat, start.lng, s[4], s[3])) };
+        return dist(start.lat, start.lng, s[4], s[3]) <= 12 ? null : { lat: s[4], lng: s[3], rn: s[2], both: false };
+      }
       const [x, y, rn] = s; await ensureTilesForPath([{ lat: y, lng: x }, { lat: y + 0.0001, lng: x }]);
       const ky = 110540, kx = 111320 * Math.cos(toRad(y)), P = [];
       for (const g of new Set(nearbySegs(y, x, FRONT_MAX_M).concat(nearbyWideSegs(y, x, FRONT_MAX_M)))) {
