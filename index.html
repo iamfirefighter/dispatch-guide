@@ -5281,10 +5281,17 @@
       const plans = [[pick(0.5)]]; if (L > 600) plans.unshift([pick(0.3), pick(0.8)]);
       return plans;
     }
+    // 되돌아 꺾는 곳(150도 이상) 자리. analyzeRouteBottlenecks를 막 돌린 경로에만 씀
+    function backSpots(path) {
+      const pts = interpolateRoutePoints(path, 10);
+      return (window._cornerDbg || []).filter(c => c.turn >= BACK_TURN).map(c => { let b = pts[0]; for (const p of pts) if (Math.abs(p.cumDist - c.at) < Math.abs(b.cumDist - c.at)) b = p; return { ...c, lat: b.lat, lng: b.lng }; });
+    }
     async function findDetour(o) {
       clearDetour();
       const seq = detourSeq;
       const s0Full = detourScore(o.hazards);
+      await ensureTilesForPath(o.path); analyzeRouteBottlenecks(o.path);
+      const back0 = backSpots(o.path), newBacks = path => backSpots(path).filter(c => !back0.some(b => dist(b.lat, b.lng, c.lat, c.lng) <= 40));   // 지금 경로에도 있는 유턴(소방서 앞 등)은 빼고, 새로 생기는 것만 셈
       const aiDe = activeRouteDest; if (aiDe) aiDe._aiCand = null;
       if (!map) return;
       const refOnly = lowRisk(s0Full);   // 위험이 낮으면(5점 이하) 우회는 찾지 않고, 티맵 경로를 받아 짧은 길을 먼저 안내
@@ -5318,7 +5325,7 @@
           if (dist(e.lat, e.lng, o.dLat, o.dLng) > 80 && !(oe && dist(e.lat, e.lng, oe.lat, oe.lng) <= 40)) return nope(w, '목적지 미도착', Math.round(dist(e.lat, e.lng, o.dLat, o.dLng)));                        // 목적지에 도착하는지
           await ensureTilesForPath(d.path);
           const hz = analyzeRouteBottlenecks(d.path);
-          if ((window._cornerDbg || []).some(c => c.turn >= 150)) return nope(w, '150도 급회전', (window._cornerDbg || []).filter(c => c.turn >= 150).map(c => ({ at: c.at, turn: c.turn, inRn: c.inRn, outRn: c.outRn })));           // 150° 이상 되돌아 꺾는 경로(샛길 왕복 등)는 우회 후보에서 제외
+          { const nb = newBacks(d.path); if (nb.length) return nope(w, '150도 급회전', nb.map(c => ({ at: c.at, turn: c.turn, inRn: c.inRn, outRn: c.outRn }))); }           // 150° 이상 되돌아 꺾는 경로(샛길 왕복 등)는 우회 후보에서 제외
           const tot = Number(d.distance || 0);
           await ensureOsmTiles(d.path);
           { await ensureTilesForPath(o.path); const f0 = osmFarmLen(o.path, Number(o.distance || 0) - 300); const fl = osmFarmLen(d.path, tot - 300); if (!NOFARM && fl - f0 >= 150) return nope(w, '농로 150m', { len: Math.round(fl), base: Math.round(f0), pts: window._farmHit.filter((_, i) => i % 3 === 0) }); }   // 원래 경로가 이미 지나는 농로는 빼고, 우회로가 농로를 150m 넘게 더 지날 때만 제외                            // 농로(임도 포함) / 비포장 위를 150m 넘게 지나는 경로는 제외 (목적지 앞 300m는 뺌)
@@ -5359,7 +5366,7 @@
           if (dist(eT.lat, eT.lng, o.dLat, o.dLng) > 80 && !(oeT && dist(eT.lat, eT.lng, oeT.lat, oeT.lng) <= 40)) { nope(tw, '목적지 미도착', Math.round(dist(eT.lat, eT.lng, o.dLat, o.dLng))); continue; }
           await ensureTilesForPath(dT.path);
           const hzT = analyzeRouteBottlenecks(dT.path);
-          const back = (window._cornerDbg || []).some(c => c.turn >= 150);
+          const back = newBacks(dT.path).length > 0;
           const totT = Number(dT.distance || 0);
           await ensureOsmTiles(dT.path);
           await ensureTilesForPath(o.path);
@@ -5426,7 +5433,7 @@
       }
       const entOk = c => c.sc <= s0Full - ENT_MIN_SC && Number(c.d.distance || 0) - Number(o.distance || 0) <= ENT_MAX_M && Number(c.d.duration || 0) - o.duration <= ENT_MAX_S;
       window._entDbg = res.filter(c => c.w.ent).map(c => ({ rn: c.w.rn, m: Number(c.d.distance), s: Number(c.d.duration), sc: Math.round(c.sc * 10) / 10, ok: entOk(c) }));   // 시험용
-      const better = res.filter(c => (c.w.ent ? entOk(c) : c.score <= c.s0 * (c.prev ? 0.9 : 0.7)) && farmOk(c)).sort((a, b) => a.sc - b.sc || a.extraMin - b.extraMin);
+      const better = res.filter(c => (c.w.ent ? entOk(c) : c.s0 > 0 && c.score <= c.s0 * (c.prev ? 0.9 : 0.7)) && farmOk(c)).sort((a, b) => a.sc - b.sc || a.extraMin - b.extraMin);
       const valid = better.filter(c => c.extraMin <= lim);
       // 목적지 앞 500m 도로 자료 확인: 절반 이상 자료 없음(또는 농로)이면 제외, 일부면 회색(AI가 판단, AI 없으면 제외)
       const pool = farmPick ? [] : shortFirst(valid).slice(0, 3);
