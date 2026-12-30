@@ -5969,16 +5969,16 @@
       P.sort((a, b) => a.d - b.d);
       const segGap = (p, qx, qy) => { const t = Math.max(0, Math.min(1, ((qx - p.ax) * p.dx + (qy - p.ay) * p.dy) / (p.dx * p.dx + p.dy * p.dy || 1))); return Math.hypot(p.ax + t * p.dx - qx, p.ay + t * p.dy - qy); };
       const f = P.find(p => p.rn === rn && p.bt > 4 && p.d <= FRONT_MAX_M); if (!f) return null;
-      // 받은 길의 첫 점이 이미 앞길이거나 앞길 폭 안이면 그대로. 좁은 길이나 폭을 모르는 길에 붙었으면 옮기고, 폭 4m 넘는 옆길이면 두 출발 자리의 길을 견줌(both)
+      // 받은 길의 첫 점이 이미 앞길이거나 앞길 폭 안이면 그대로. 폭 4m 이하 좁은 길에 붙었으면 옮기고, 폭을 모르는 길(소방서 마당 등)이나 폭 4m 넘는 옆길이면 두 출발 자리의 길을 견줌(both)
       const qx = (start.lng - x) * kx, qy = (start.lat - y) * ky, on = P.map(p => ({ p, d: segGap(p, qx, qy) })).sort((a, b) => a.d - b.d)[0];
       const n = on && on.d <= FRONT_SNAP_M ? on.p : { rn: '', bt: 0, d: 0 };
       if (n.rn === rn || ((!n.bt || n.bt > 4) && on && P.some(p => p.rn === rn && p.d <= FRONT_MAX_M && segGap(p, qx, qy) <= p.bt / 2 + FRONT_SNAP_M))) return null;
       // 소방서와 앞길 사이에 다른 도로가 가로지르면 그대로
       const cross = P.some(p => { if (p.rn === rn) return false; const den = f.px * p.dy - f.py * p.dx; if (Math.abs(den) < 1e-6) return false; const u = (p.ax * p.dy - p.ay * p.dx) / den, v = (p.ax * f.py - p.ay * f.px) / den; return u > 0.05 && u < 1 - Math.min(0.5, f.bt / 2 / f.d) && v >= 0 && v <= 1; });
-      window._frontDbg = { rn, d: Math.round(f.d), bt: f.bt, near: n.rn + '/' + n.bt, nd: Math.round(n.d), cross, both: n.bt > 4 };
+      window._frontDbg = { rn, d: Math.round(f.d), bt: f.bt, near: n.rn + '/' + n.bt, nd: Math.round(n.d), cross, both: !n.bt || n.bt > 4 };
       if (cross) return null;
       const k = Math.max(0, f.d - Math.min(4, f.bt / 4)) / f.d;   // 소방서 쪽 차로에 붙게 조금 안쪽
-      return { lat: y + f.py * k / ky, lng: x + f.px * k / kx, rn, both: n.bt > 4 };
+      return { lat: y + f.py * k / ky, lng: x + f.px * k / kx, rn, both: !n.bt || n.bt > 4 };
     }
     // 소방서에서 나오자마자 멀리 돌아 지나온 자리로 되돌아오는 길을 찾음: 되돌아온 자리에서 조금 더 간 점을 돌려줌
     // 폭 15m 넘는 큰길은 분리대나 좌회전 금지로 정말 못 꺾는 곳이 많아 그대로 둠
@@ -6166,7 +6166,7 @@
               const o0 = params.get('origin'); params.set('origin', `${st.lng.toFixed(6)},${st.lat.toFixed(6)}`);
               const dF = await fetchRoute(false).catch(() => null);
               let use = !!dF && dist(dF.path[0].lat, dF.path[0].lng, st.lat, st.lng) <= 30;
-              if (use && st.both) {   // 옆길도 넓으면 차고 문이 어느 쪽인지 모르므로, 앞길 출발이 뚜렷이 나을 때만 (100m 이상 짧거나, 위험이 3점 이상 낮을 때)
+              if (use && st.both) {   // 마당 길이거나 옆길도 넓으면 차고 문이 어느 쪽인지 모르므로, 앞길 출발이 뚜렷이 나을 때만 (100m 이상 짧거나, 위험이 3점 이상 낮을 때)
                 await ensureTilesForPath(data.path); await ensureTilesForPath(dF.path);
                 const oy = Number(originLat), ox = Number(originLng), len = d => Number(d.distance || 0) + dist(oy, ox, d.path[0].lat, d.path[0].lng), s0 = detourScore(analyzeRouteBottlenecks(data.path)), sF = detourScore(analyzeRouteBottlenecks(dF.path)), dm = len(dF) - len(data);
                 use = (sF <= s0 + 0.5 && dm <= -CLOSE_M) || (sF <= s0 - ENT_MIN_SC && dm <= ENT_MAX_M);
