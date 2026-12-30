@@ -5945,7 +5945,7 @@
     }
     // 소방서에서 출발할 때: 도로명주소의 도로(정문이 난 길) 위로 출발점을 옮김. 뒤쪽 좁은 길에서 출발하는 것으로 잡히는 일을 막음
     const FRONT_NEAR_M = 80, FRONT_MAX_M = 200, FRONT_SNAP_M = 10;
-    let stationFront = null;   // [[경도, 위도, 도로 이름, 나가는 자리 경도, 위도(직접 확인한 센터만)], ...]
+    let stationFront = null;   // [[경도, 위도, 도로 이름, 나가는 자리 경도, 위도(직접 확인한 센터만), 건너편 차로 경도, 위도(앞 큰길을 바로 건너 나갈 수 있는 센터만)], ...]
     async function loadStations() {
       if (stationFront) return stationFront;
       try { const r = await fetch('data/stations.json'); stationFront = r.ok ? await r.json() : null; } catch (e) { stationFront = null; }
@@ -5957,7 +5957,7 @@
       if (!s) return null;
       if (s[3]) {   // 나가는 자리를 직접 확인해 둔 센터: 받은 길이 그 자리에서 시작하지 않으면 거기서 다시 받음
         window._frontDbg = { rn: s[2], fixed: true, gap: Math.round(dist(start.lat, start.lng, s[4], s[3])) };
-        return dist(start.lat, start.lng, s[4], s[3]) <= 12 ? null : { lat: s[4], lng: s[3], rn: s[2], both: false };
+        return dist(start.lat, start.lng, s[4], s[3]) <= 12 && !s[5] ? null : { lat: s[4], lng: s[3], rn: s[2], both: false, fixed: true, alt: s[5] ? { lat: s[6], lng: s[5] } : null };
       }
       const [x, y, rn] = s; await ensureTilesForPath([{ lat: y, lng: x }, { lat: y + 0.0001, lng: x }]);
       const ky = 110540, kx = 111320 * Math.cos(toRad(y)), P = [];
@@ -6164,8 +6164,22 @@
             const st = await stationStart(Number(originLat), Number(originLng), data.path[0]);
             if (st) {
               const o0 = params.get('origin'); params.set('origin', `${st.lng.toFixed(6)},${st.lat.toFixed(6)}`);
-              const dF = await fetchRoute(false).catch(() => null);
+              let dF = await fetchRoute(false).catch(() => null);
               let use = !!dF && dist(dF.path[0].lat, dF.path[0].lng, st.lat, st.lng) <= 30;
+              if (st.alt) {   // 앞 큰길을 바로 건널 수 있는 센터: 건너편 차로에서 나가는 길도 받아, 더 짧고 위험이 늘지 않으면 그쪽
+                params.set('origin', `${st.alt.lng.toFixed(6)},${st.alt.lat.toFixed(6)}`);
+                const dA = await fetchRoute(false).catch(() => null);
+                if (dA && dist(dA.path[0].lat, dA.path[0].lng, st.alt.lat, st.alt.lng) <= 30) {
+                  if (use) { await ensureTilesForPath(dF.path); await ensureTilesForPath(dA.path); }
+                  if (!use || (Number(dA.distance || 0) < Number(dF.distance || 0) && detourScore(analyzeRouteBottlenecks(dA.path)) <= detourScore(analyzeRouteBottlenecks(dF.path)) + 0.5)) { dF = dA; st.lat = st.alt.lat; st.lng = st.alt.lng; use = true; if (window._frontDbg) window._frontDbg.alt = true; }
+                }
+                params.set('origin', `${st.lng.toFixed(6)},${st.lat.toFixed(6)}`);
+              }
+              if (use && !st.both && !st.fixed) {   // 옮긴 길이 200m 넘게 길어지면 옮기지 않음 (앞길에서 반대쪽으로 꺾지 못하는 것으로 잡힌 곳)
+                const oy = Number(originLat), ox = Number(originLng), len = d => Number(d.distance || 0) + dist(oy, ox, d.path[0].lat, d.path[0].lng), dm = len(dF) - len(data);
+                use = dm <= ENT_MAX_M;
+                if (window._frontDbg) Object.assign(window._frontDbg, { dm: Math.round(dm), use });
+              }
               if (use && st.both) {   // 마당 길이거나 옆길도 넓으면 차고 문이 어느 쪽인지 모르므로, 앞길 출발이 뚜렷이 나을 때만 (100m 이상 짧거나, 위험이 3점 이상 낮을 때)
                 await ensureTilesForPath(data.path); await ensureTilesForPath(dF.path);
                 const oy = Number(originLat), ox = Number(originLng), len = d => Number(d.distance || 0) + dist(oy, ox, d.path[0].lat, d.path[0].lng), s0 = detourScore(analyzeRouteBottlenecks(data.path)), sF = detourScore(analyzeRouteBottlenecks(dF.path)), dm = len(dF) - len(data);
