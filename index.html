@@ -7300,6 +7300,20 @@
       const cache = new Map();
       let token = 0;
       const CHEM_SD = { 서울: '11', 부산: '26', 대구: '27', 인천: '28', 광주: '29', 대전: '30', 울산: '31', 세종: '36', 경기: '41', 강원: '42', 충북: '43', 충남: '44', 전북: '45', 전남: '46', 경북: '47', 경남: '48', 제주: '50' };
+      // 주소 글자 → { cd: 시도 파일, sg: 시군구 끝 이름, road: 도로명+번호, lot: 읍면동리+번지 }. 번지가 없으면 null (숙박시설\앱자료만들기.py 의 key 와 같은 규칙)
+      const LODG_CD = [['전남광주', '46'], ['광주', '46'], ['전라남', '46'], ['전남', '46'], ['전라북', '45'], ['충청북', '43'], ['충청남', '44'], ['경상북', '47'], ['경상남', '48']];
+      function lodgKey(a) {
+        const w = String(a || '').split(/[,(]/)[0].replace(/\s+/g, ' ').trim().split(' ');
+        const f = w.shift() || '', p = LODG_CD.find(x => f.startsWith(x[0])), cd = p ? p[1] : CHEM_SD[f.slice(0, 2)];
+        if (!cd) return null;
+        let sg = '';
+        while (w.length && /^[가-힣]+(시|군|구)$/.test(w[0])) sg = w.shift();
+        const t = w.join(' ');
+        let m = t.match(/^(?:[가-힣]+\d*(?:읍|면)\s+)?([가-힣][가-힣\d.·]*(?:로|길))\s+((?:지하\s*)?\d+(?:-\d+)?)(?![\d-])/);
+        if (m) return { cd, sg, road: (m[1] + m[2]).replace(/\s/g, ''), lot: '' };
+        m = t.match(/^((?:[가-힣]+\d*(?:읍|면)\s+)?[가-힣]+\d*(?:동|리|가|로)(?:\d*가)?)\s*(산)?\s*(\d+(?:-\d+)?)(?![\d-]|가)/);
+        return m ? { cd, sg, road: '', lot: m[1].replace(/\s/g, '') + (m[2] || '') + m[3].replace(/-0$/, '') } : null;
+      }
       const CHEM_FULL = { 충청북도: '충북', 충청남도: '충남', 전라북도: '전북', 전북특별자치도: '전북', 전라남도: '전남', 경상북도: '경북', 경상남도: '경남' };
       function chemMatch(list, reg) {
         if (!reg.road) return [];
@@ -7483,13 +7497,43 @@
           } catch (e) {}
         })();
 
-        // 6. 가까운 용수시설
-        const fc = card('6. 가까운 용수시설');
+        // 6. 숙박시설 (행정안전부 숙박업 인허가, 목적지 주소가 같을 때만 표시)
+        const lc = card('6. 숙박시설 (참고)');
+        lc.style.display = 'none';
+        (async () => {
+          try {
+            const at = [dest.sub, dest.addr, dest.name].map(lodgKey).filter(Boolean);
+            if (!at.length) {   // 주소 글자가 없을 때만 좌표로 주소를 찾음
+              const x = await new Promise(res => new kakao.maps.services.Geocoder().coord2Address(dlng, dlat, (q, st) => res(st === kakao.maps.services.Status.OK ? q[0] : null)));
+              if (x) [x.road_address, x.address].forEach(a => { const k = a && lodgKey(a.address_name); if (k) at.push(k); });
+            }
+            if (!at.length) return;
+            const cd = at[0].cd;
+            window._lodgP = window._lodgP || {};
+            if (!window._lodgP[cd]) window._lodgP[cd] = fetch('./data/lodging/' + cd + '.json').then(q => { if (!q.ok) throw 0; return q.json(); }).then(j => j.d).catch(() => { delete window._lodgP[cd]; return []; });
+            const list = await window._lodgP[cd];
+            if (my !== token) return;
+            const hit = list.filter(o => at.some(k => (k.road && k.road === o[2] && k.sg === o[1]) || (k.lot && k.lot === o[3] && (k.sg === o[1] || cd === '28')))).sort((p, q) => q[5] - p[5]);
+            if (!hit.length) return;
+            lc.style.display = '';
+            if (hit.length > 1) row(lc, '이 주소에 등록된 숙박업 ' + hit.length + '곳', 'brief-strong');
+            hit.slice(0, 5).forEach(o => {
+              row(lc, o[0] + (o[4] ? ' / ' + o[4] : ''), 'brief-strong');
+              const t = [o[5] ? '객실 ' + o[5] + '개' : '', o[6] ? '지상 ' + o[6] + '층' + (o[7] ? ', 지하 ' + o[7] + '층' : '') : '', o[8] ? '사용승인 ' + o[8] + '년' : '', o[9] ? '대형화재취약대상' : ''].filter(Boolean).join(' / ');
+              if (t) row(lc, t);
+            });
+            if (hit.length > 5) row(lc, '외 ' + (hit.length - 5) + '곳', 'brief-note');
+            row(lc, '주소 일치 기준 / 현장과 다를 수 있음', 'brief-note');
+          } catch (e) {}
+        })();
+
+        // 7. 가까운 용수시설
+        const fc = card('7. 가까운 용수시설');
         row(fc, '불러오는 중...');
         ensureFacNear(dlat, dlng).catch(() => {}).then(() => {
           if (my !== token) return;
           fc.textContent = '';
-          fc.appendChild(h('div', 'bldg-card-title', '6. 가까운 용수시설'));
+          fc.appendChild(h('div', 'bldg-card-title', '7. 가까운 용수시설'));
           const picks = nearFacs(dlat, dlng);
           if (!picks.length) {
             row(fc, '목적지 1km 안에 등록된 소화전·비상소화장치가 없습니다.');
@@ -7503,8 +7547,8 @@
           row(fc, '목적지 기준 방위·직선거리 (담·건물에 막히면 실제 거리는 더 깁니다)', 'brief-note');
         });
 
-        // 7. 인접 국가유산 (반경 200m 안에 있을 때만 표시)
-        const hc = card('7. 인접 국가유산');
+        // 8. 인접 국가유산 (반경 200m 안에 있을 때만 표시)
+        const hc = card('8. 인접 국가유산');
         hc.style.display = 'none';
         loadHeritage().then(list => {
           if (my !== token || !list.length) return;
@@ -7524,8 +7568,8 @@
           row(hc, '대표 좌표 기준 반경 200m / 목조 문화유산은 화재 확산·진입 방법을 사전에 확인하세요', 'brief-note');
         }).catch(() => {});
 
-        // 8. 화학물질 취급업체 (도로명 주소가 같을 때만 표시 / 취급 물질은 표시하지 않음)
-        const cc = card('8. 화학물질 취급업체 (참고)');
+        // 9. 화학물질 취급업체 (도로명 주소가 같을 때만 표시 / 취급 물질은 표시하지 않음)
+        const cc = card('9. 화학물질 취급업체 (참고)');
         cc.style.display = 'none';
         (async () => {
           try {
